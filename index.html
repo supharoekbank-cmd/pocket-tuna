@@ -1984,10 +1984,10 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
       [176,function(m){shd(203,176,8,2);R('#555',202,110,3,66);disc(203,106,9,OL);disc(203,106,8,'#fff');var d=new Date(),ha=(d.getHours()%12+d.getMinutes()/60)/12*6.283,ma=d.getMinutes()/60*6.283;ln(203,106,203+Math.sin(ma)*6,106-Math.cos(ma)*6,'#2b2b2b',1);ln(203,106,203+Math.sin(ha)*4,106-Math.cos(ha)*4,'#e23b3b',1)}]
     ]}
   };for(var k in H)BGS[k]=H[k];delete BGS.room})();
-  var BGO=['rpg','living','bathp','cozy','cabin','bed','home','bath','tea','school','garden','playground','forest','lake','mall','cinema','sea','mountain','hospital','cafe','rice','temple','station'];
+  var BGO=['rpg','living','bathp','cozy','cabin'];
   var BGKEY='pocket-tuna-bg',BGK='garden';
   try{BGK=localStorage.getItem(BGKEY)||'garden'}catch(e){}
-  if(BGK==='room')BGK='bed';if(!BGS[BGK])BGK='garden';
+  if(BGO.indexOf(BGK)<0)BGK='rpg';
   function scene(m,k){var b=BGS[k||BGK]||BGS.garden;ctx.save();if(!b.hd)ctx.scale(2,2);b.f(m);if(b.hd&&b.o)b.o.slice().sort(function(p,q){return p[0]-q[0]}).forEach(function(o){o[1](m)});ctx.restore()}
   function pickY(x){var B=BGS[BGK]||{},wy=B.wy||[160,250],cx=(x-6)*3;for(var i=0;i<16;i++){var y=wy[0]+Math.random()*(wy[1]-wy[0]),ok=true;(B.fp||[]).forEach(function(r){if(cx>r[0]-16&&cx<r[2]+16&&y>r[1]-4&&y<r[3]+8)ok=false});if(ok)return Math.round(y)}return wy[1]}
   function nightH(m,B){if(m==='night')R('rgba(10,12,50,'+(B.indoor?.28:.34)+')',0,0,240,284);else if(m==='dusk')R(B.indoor?'rgba(255,140,80,.08)':'rgba(120,40,90,.14)',0,0,240,284);if(B.glow&&m!=='day')B.glow(m)}
