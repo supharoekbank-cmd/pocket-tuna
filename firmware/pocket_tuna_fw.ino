@@ -1,4 +1,4 @@
-// Pocket Tuna firmware v3.0 (pet + home + apps + games + sound) — Waveshare ESP32-S3-Touch-AMOLED-1.8 V2
+// Pocket Tuna firmware v4.0 (pet + home + apps + games + sound + Wi-Fi account sync) — Waveshare ESP32-S3-Touch-AMOLED-1.8 V2
 // Pet logic + UI live in pt_core.h (shared with the desktop simulator).
 #include <Arduino.h>
 #include <Wire.h>
@@ -11,6 +11,7 @@
 #include "ESP_I2S.h"
 #include "es8311.h"
 #include "pt_core.h"
+#include "net.h"
 
 #define BRIGHT 200
 #define DIM_MS 45000
@@ -92,6 +93,7 @@ static void audioInit() {
   audioOK = true;
 }
 
+static void setRtcLocal(uint32_t t);
 static void setRtcFromBuild() {
   static const char *M = "JanFebMarAprMayJunJulAugSepOctNovDec";
   char mon[4] = {0}; int d, y, hh, mm, ss;
@@ -100,6 +102,9 @@ static void setRtcFromBuild() {
   int m = (strstr(M, mon) - M) / 3 + 1;
   // build machine runs on UTC: convert to Thailand time
   uint32_t t = (uint32_t)(daysFromCivil(y, m, d) * 86400 + hh * 3600 + mm * 60 + ss) + TZ_OFFSET + 60;
+  setRtcLocal(t);
+}
+static void setRtcLocal(uint32_t t) {
   int64_t days = t / 86400; uint32_t sec = t % 86400;
   // civil from days
   int64_t z = days + 719468; int64_t era = (z >= 0 ? z : z - 146096) / 146097; unsigned doe = (unsigned)(z - era * 146097);
@@ -142,6 +147,7 @@ void setup() {
   }
   prefs.begin("tuna", false);
   audioInit();
+  netInit();
 
   gfx->begin();
   gfx->setBrightness(0);
@@ -165,6 +171,8 @@ void loop() {
   static uint32_t lastSync = 0;
   if (rtcOK && t0 - lastSync > 60000) { lastSync = t0; rtcBase = readRtcLocal(); rtcBaseMs = millis(); }
 
+  netPull();
+  if (ntpLocal) { uint32_t t = ntpLocal; ntpLocal = 0; rtcBase = t; rtcBaseMs = millis(); if (rtcOK) setRtcLocal(t); }
   int x = 0, y = 0;
   bool down = readTouch(x, y);
   bool boot = digitalRead(0) == LOW;

@@ -357,7 +357,7 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
@@ -689,16 +689,17 @@ static void timerTick() {
     if (tmLeft == 0) { tmRun = false; tmLeft = tmTotal; startRing("หมดเวลาแล้ว!"); }
   }
 }
+static void netApply(); static void remindersCheck();
 // called every loop (also while the screen is off)
 static void ptBackground() {
-  appsNewDay(); alarmsCheck(); timerTick(); ringTick();
+  appsNewDay(); netApply(); alarmsCheck(); remindersCheck(); timerTick(); ringTick();
   if (appsDirty && frameN % 60 == 0) { pt_saveK("apps", &A, sizeof(A)); appsDirty = false; }
 }
 
 // ---- home
-#define HOME_N 6
-static const char *HOME_L[HOME_N] = {"เลี้ยงสัตว์", "งานวันนี้", "ดื่มน้ำ", "นาฬิกาปลุก", "จับเวลา", "มินิเกม"};
-static const uint8_t HOME_E[HOME_N] = {0, 39, 40, 41, 42, 43};
+#define HOME_N 8
+static const char *HOME_L[HOME_N] = {"เลี้ยงสัตว์", "งานวันนี้", "ตารางนัด", "ดื่มน้ำ", "นาฬิกาปลุก", "จับเวลา", "มินิเกม", "ตั้งค่า"};
+static const uint8_t HOME_E[HOME_N] = {0, 39, 58, 40, 41, 42, 43, 60};
 #define HT_W 166
 #define HT_H 112
 static void drawHome() {
@@ -720,11 +721,36 @@ static void drawHome() {
     else iconS(*EMOJI[HOME_E[i]], x + HT_W / 2 - 30, yy + 8, 60);
     textC(F26, HOME_L[i], x + HT_W / 2, yy + 72, 0xFFFF);
     if (i == 1) { int n = 0; for (int k = 0; k < 6; k++) n += A.todo[k]; if (n < 6) { snprintf(b, sizeof b, "%d", 6 - n); disc(x + HT_W - 22, yy + 20, 15, RGB(255, 93, 122)); textC(F20, b, x + HT_W - 22, yy + 7, 0xFFFF); } }
-    if (i == 2) { snprintf(b, sizeof b, "%d/%d", A.water, A.goal); textR(F20, b, x + HT_W - 10, yy + 8, RGB(95, 211, 255)); }
+    if (i == 3) { snprintf(b, sizeof b, "%d/%d", A.water, A.goal); textR(F20, b, x + HT_W - 10, yy + 8, RGB(95, 211, 255)); }
   }
 }
-static float homeMax() { float h = 132 + 3 * (HT_H + 10) - 437; return h > 0 ? h : 0; }
+static float homeMax() { float h = 132 + 4 * (HT_H + 10) - 437; return h > 0 ? h : 0; }
 
+struct NetTodo { char id[20]; char t[72]; char tm[6]; char due[11]; uint8_t done; };
+struct NetEv { char id[20]; char t[72]; char d[11]; char tm[6]; };
+struct NetView {
+  uint8_t wifi;      // 0 off, 1 connecting, 2 connected, 3 failed
+  uint8_t acct;      // 0 none, 1 ok, 2 auth error
+  uint8_t portal;    // 1 = setup hotspot running
+  uint8_t syncing;
+  char ssid[33], user[33], apName[24], portalMsg[96];
+  uint32_t syncAt;   // unix seconds of last good sync
+  int ntodo; NetTodo todo[24];
+  int nev; NetEv ev[24];
+  int waterCup, waterGoal, waterToday;
+  uint32_t ver;      // bumped on every update
+};
+static NetView NV;
+enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER };
+void pt_netCmd(int cmd, const char *arg);
+
+static void todayStr(char *o) { int y, m, d; civil(localDay(), y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
+static void dayStr(uint32_t day, char *o) { int y, m, d; civil(day, y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
+static int todoVisible(int *idx) {   // family todos for today (open, or done today), overdue first
+  char td[12]; todayStr(td); int n = 0;
+  for (int i = 0; i < NV.ntodo && n < 24; i++) { NetTodo &t = NV.todo[i]; if (t.due[0] && strcmp(t.due, td) > 0) continue; if (t.done && strcmp(t.due, td) != 0) continue; idx[n++] = i; }
+  return n;
+}
 // ---- todo (kids daily tasks; each gives a star, all done gives +2)
 #define TODO_N 6
 static const char *TODO_L[TODO_N] = {"แปรงฟันตอนเช้า", "กินข้าวเช้า", "อาบน้ำ", "เก็บของเล่น", "อ่านหนังสือ", "แปรงฟันก่อนนอน"};
@@ -741,14 +767,31 @@ static void drawTodo() {
     rrect(300, y + 30, 44, 44, 12, done ? RGB(47, 140, 80) : 0xFFFF, done ? 255 : 60);
     if (done) { for (int t = -2; t <= 2; t++) { for (int k = 0; k < 9; k++) px(310 + k, y + 50 + k + t, 0xFFFF); for (int k = 0; k < 18; k++) px(319 + k, y + 59 - k + t, 0xFFFF); } }
   }
+  int fam[24], nf = todoVisible(fam);
+  for (int k = 0; k < nf; k++) {
+    int y = LIST_Y0 + (TODO_N + k) * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
+    NetTodo &t = NV.todo[fam[k]]; bool done = t.done;
+    rrect(14, y, 340, ROW_H, 26, done ? RGB(143, 224, 168) : RGB(95, 160, 255), done ? 255 : 70);
+    iconS(*EMOJI[61], 28, y + 22, 60, done ? 150 : 255);
+    char b2[96]; snprintf(b2, sizeof b2, "%s", t.t); text(F26, b2, 104, y + (t.tm[0] ? 20 : 34), done ? RGB(16, 48, 26) : 0xFFFF);
+    if (t.tm[0]) text(F20, t.tm, 106, y + 60, done ? RGB(16, 48, 26) : RGB(200, 215, 255));
+    rrect(300, y + 30, 44, 44, 12, done ? RGB(47, 140, 80) : 0xFFFF, done ? 255 : 60);
+    if (done) { for (int q = -2; q <= 2; q++) { for (int kk = 0; kk < 9; kk++) px(310 + kk, y + 50 + kk + q, 0xFFFF); for (int kk = 0; kk < 18; kk++) px(319 + kk, y + 59 - kk + q, 0xFFFF); } }
+  }
   panelHeader("งานวันนี้", true);
   int n = 0; for (int k = 0; k < TODO_N; k++) n += A.todo[k];
   char b[72]; snprintf(b, sizeof b, "%d/%d", n, TODO_N); textR(F26, b, 352, 52, RGB(143, 224, 168));
-  scrollBar(listMax(TODO_N, ROW_H));
+  scrollBar(listMax(TODO_N + nf, ROW_H));
 }
 static void tapTodo(int y) {
   int r = rowAt(y);
-  if (r < 0 || r >= TODO_N) return;
+  if (r >= TODO_N) {
+    int fam[24], nf = todoVisible(fam);
+    if (r - TODO_N < nf) { NetTodo &t = NV.todo[fam[r - TODO_N]]; t.done = !t.done; pt_netCmd(NC_TODO, t.id); if (t.done) { pt_beep(1047, 80); pt_beep(1568, 120); toast("ทำเสร็จแล้ว!"); } }
+    return;
+  }
+  if (r < 0) return;
   if (A.todo[r]) { A.todo[r] = 0; appsDirty = true; return; }
   A.todo[r] = 1; appsDirty = true; P.stars++; dirtyFlag = true;
   pt_beep(1047, 80); pt_beep(1319, 80); pt_beep(1568, 140);
@@ -787,8 +830,8 @@ static void drawWater() {
 }
 static void tapWater(int x, int y) {
   if (y >= 278 && y < 348) {
-    if (x < 264) { if (A.water < 20) A.water++; appsDirty = true; pt_beep(659, 60); pt_beep(988, 90); if (A.water == A.goal) { P.stars++; dirtyFlag = true; toast("ดื่มน้ำครบ! +1 ⭐"); } }
-    else if (A.water > 0) { A.water--; appsDirty = true; }
+    if (x < 264) { if (A.water < 20) A.water++; appsDirty = true; if (NV.acct == 1) pt_netCmd(NC_WATER, "1"); pt_beep(659, 60); pt_beep(988, 90); if (A.water == A.goal) { P.stars++; dirtyFlag = true; toast("ดื่มน้ำครบ! +1 ⭐"); } }
+    else if (A.water > 0) { A.water--; appsDirty = true; if (NV.acct == 1) pt_netCmd(NC_WATER, "-1"); }
   }
 }
 
@@ -1068,6 +1111,100 @@ static void drawGames() {
   scrollBar(listMax(4, ROW_H));
 }
 
+// ---------- Round 3: Wi-Fi + same account as the web (todo, schedule, water, time)
+static uint32_t netVerSeen = 0;
+static void netApply() {   // called when NV changes
+  if (NV.ver == netVerSeen) return;
+  netVerSeen = NV.ver;
+  if (NV.acct == 1 && NV.waterCup > 0) {
+    A.goal = (NV.waterGoal + NV.waterCup - 1) / NV.waterCup; if (A.goal < 1) A.goal = 8;
+    A.water = NV.waterToday / NV.waterCup;
+  }
+}
+// reminders for events / timed todos (10 minutes before, and on time)
+static uint32_t firedKeys[32]; static int nFired = 0;
+static uint32_t hashS(const char *s, uint32_t salt) { uint32_t h = 2166136261u ^ salt; while (*s) { h ^= (uint8_t)*s++; h *= 16777619u; } return h; }
+static bool fireOnce(uint32_t k) { for (int i = 0; i < nFired; i++) if (firedKeys[i] == k) return false; firedKeys[nFired++ % 32] = k; if (nFired > 32) nFired = 32; return true; }
+static void remindersCheck() {
+  if (NV.acct != 1) return;
+  char td[12]; todayStr(td);
+  uint32_t ls = localSec(); int now = (ls / 60) % 1440;
+  for (int i = 0; i < NV.nev; i++) {
+    NetEv &e = NV.ev[i]; if (strcmp(e.d, td) || !e.tm[0]) continue;
+    int t = atoi(e.tm) * 60 + atoi(e.tm + 3);
+    if (now >= t - 10 && now < t && fireOnce(hashS(e.id, 1))) { char b[96]; snprintf(b, sizeof b, "อีก %d นาที: %s", t - now, e.t); toast(b); pt_beep(988, 120); pt_beep(1319, 160); wantWake = true; }
+    if (now >= t && now < t + 3 && fireOnce(hashS(e.id, 2))) { char b[96]; snprintf(b, sizeof b, "%s %s", e.tm, e.t); startRing(b); }
+  }
+  for (int i = 0; i < NV.ntodo; i++) {
+    NetTodo &t = NV.todo[i]; if (t.done || strcmp(t.due, td) || !t.tm[0]) continue;
+    int tt = atoi(t.tm) * 60 + atoi(t.tm + 3);
+    if (now >= tt && now < tt + 3 && fireOnce(hashS(t.id, 3))) { char b[96]; snprintf(b, sizeof b, "ถึงเวลา: %s", t.t); startRing(b); }
+  }
+}
+
+// ---- schedule screen
+static float schedMax() { return listMax(NV.nev, ROW_H); }
+static void drawSched() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  char td[12], tm2[12], b[96]; todayStr(td); dayStr(localDay() + 1, tm2);
+  if (NV.acct != 1) { textC(F26, "ยังไม่ได้เชื่อมบัญชี", 184, 160, 0xFFFF); textC(F20, "ไปที่ ตั้งค่า เพื่อต่อ Wi-Fi", 184, 204, RGB(174, 183, 245)); textC(F20, "และเข้าบัญชีเดียวกับในมือถือ", 184, 236, RGB(174, 183, 245)); }
+  else if (!NV.nev) { iconS(*EMOJI[58], 144, 130, 80); textC(F26, "ไม่มีนัดเร็ว ๆ นี้", 184, 230, 0xFFFF); }
+  for (int i = 0; i < NV.nev; i++) {
+    int y = LIST_Y0 + i * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
+    NetEv &e = NV.ev[i]; bool today = !strcmp(e.d, td);
+    rrect(14, y, 340, ROW_H, 26, today ? RGB(255, 209, 102) : 0xFFFF, today ? 255 : 28);
+    uint16_t fg = today ? RGB(42, 30, 0) : 0xFFFF;
+    const char *dl = today ? "วันนี้" : !strcmp(e.d, tm2) ? "พรุ่งนี้" : e.d + 5;
+    snprintf(b, sizeof b, "%s %s", dl, e.tm[0] ? e.tm : "ทั้งวัน"); text(F20, b, 30, y + 12, today ? RGB(90, 60, 0) : RGB(174, 183, 245));
+    text(F26, e.t, 30, y + 50, fg);
+  }
+  panelHeader("ตารางนัด", true);
+  scrollBar(schedMax());
+}
+
+// ---- settings / setup
+static void drawSettings() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  panelHeader("ตั้งค่า", true);
+  char b[96]; int y = 86;
+  const char *ws = NV.wifi == 2 ? "เชื่อมต่อแล้ว" : NV.wifi == 1 ? "กำลังเชื่อมต่อ…" : NV.wifi == 3 ? "เชื่อมต่อไม่ได้" : "ยังไม่ได้ตั้งค่า";
+  rrect(14, y, 340, 92, 22, 0xFFFF, 26);
+  text(F20, "Wi-Fi", 30, y + 8, RGB(174, 183, 245));
+  snprintf(b, sizeof b, "%s %s", NV.ssid[0] ? NV.ssid : "", ws); text(F26, b, 30, y + 42, NV.wifi == 2 ? RGB(143, 224, 168) : 0xFFFF);
+  y += 102;
+  rrect(14, y, 340, 92, 22, 0xFFFF, 26);
+  text(F20, "บัญชี Pocket Tuna", 30, y + 8, RGB(174, 183, 245));
+  if (NV.acct == 1) {
+    snprintf(b, sizeof b, "%s", NV.user); text(F26, b, 30, y + 42, RGB(143, 224, 168));
+    if (NV.syncAt) { uint32_t ago = (pt_now() - NV.syncAt) / 60; snprintf(b, sizeof b, NV.syncing ? "กำลังซิงก์…" : "ซิงก์ %u นาทีก่อน", (unsigned)ago); textR(F16, b, 340, y + 12, RGB(174, 183, 245)); }
+  } else text(F26, NV.acct == 2 ? "เข้าสู่ระบบไม่สำเร็จ" : "ยังไม่ได้เข้าสู่ระบบ", 30, y + 42, 0xFFFF);
+  y += 104;
+  rrect(14, y, 340, 64, 22, PINK); textC(F26, "ตั้งค่า Wi-Fi และบัญชี", 184, y + 14, RGB(42, 16, 32));
+  y += 74;
+  rrect(14, y, 166, 60, 20, 0xFFFF, 40); textC(F20, "ซิงก์ตอนนี้", 97, y + 16, 0xFFFF);
+  rrect(188, y, 166, 60, 20, RGB(255, 125, 99), 60); textC(F20, "ออกจากบัญชี", 271, y + 16, RGB(255, 180, 164));
+}
+static void tapSettings(int x, int y) {
+  if (y >= 292 && y < 356) { pt_netCmd(NC_PORTAL, 0); scr = SC_PORTAL; return; }
+  if (y >= 366 && y < 426) {
+    if (x < 184) { pt_netCmd(NC_SYNC, 0); toast("กำลังซิงก์…"); }
+    else if (NV.acct == 1) { pt_netCmd(NC_LOGOUT, 0); toast("ออกจากบัญชีแล้ว"); }
+  }
+}
+static void drawPortal() {
+  rect(4, 11, 360, 426, NAVY, 245);
+  panelHeader("ตั้งค่า Wi-Fi", true);
+  int y = 86;
+  text(F20, "1. เปิด Wi-Fi ในมือถือ แล้วเลือก", 20, y, 0xFFFF); y += 34;
+  rrect(20, y, 328, 52, 16, GOLD); textC(F26, NV.apName[0] ? NV.apName : "…", 184, y + 8, RGB(42, 30, 0)); y += 64;
+  text(F20, "2. หน้าตั้งค่าจะเด้งขึ้นมาเอง", 20, y, 0xFFFF); y += 30;
+  text(F20, "   ถ้าไม่ขึ้น เปิดเว็บ 192.168.4.1", 20, y, RGB(174, 183, 245)); y += 36;
+  text(F20, "3. เลือก Wi-Fi บ้าน ใส่รหัส", 20, y, 0xFFFF); y += 30;
+  text(F20, "   และชื่อผู้ใช้ + PIN 8 หลัก", 20, y, 0xFFFF); y += 40;
+  if (NV.portalMsg[0]) { rrect(14, y, 340, 60, 18, 0xFFFF, 30); textC(F20, NV.portalMsg, 184, y + 16, NV.acct == 1 ? RGB(143, 224, 168) : 0xFFFF); }
+}
+
 // ---------- frame
 static void ptFrame() {
   const Scene &s = SCENES[P.scene];
@@ -1104,6 +1241,9 @@ static void ptFrame() {
   else if (scr == SC_GAMES) drawGames();
   else if (scr == SC_GAME) drawGame();
   else if (scr == SC_RING) drawRing();
+  else if (scr == SC_SCHED) drawSched();
+  else if (scr == SC_SETTINGS) drawSettings();
+  else if (scr == SC_PORTAL) drawPortal();
   else if (scr == SC_CATS) drawCats();
   else if (scr == SC_ITEMS) drawItems();
   else if (scr == SC_SCENE) drawScenes();
@@ -1122,7 +1262,8 @@ static float curMax() {
   if (scr == SC_CATS) return listMax(5, ROW_H);
   if (scr == SC_SCENE) return listMax(NSCENE, ROW_H);
   if (scr == SC_MENU) return listMax(4, ROW_H);
-  if (scr == SC_TODO) return listMax(TODO_N, ROW_H);
+  if (scr == SC_TODO) { int ix[24]; return listMax(TODO_N + todoVisible(ix), ROW_H); }
+  if (scr == SC_SCHED) return schedMax();
   if (scr == SC_GAMES) return listMax(4, ROW_H);
   if (scr == SC_HOME) return homeMax();
   return 0;
@@ -1157,10 +1298,13 @@ static void ptTap(int x, int y) {
     if (yy < 0 || yy % (HT_H + 10) >= HT_H) return;
     int i = (yy / (HT_H + 10)) * 2 + ((x - 14) / 174);
     if ((x - 14) % 174 >= HT_W || i < 0 || i >= HOME_N) return;
-    int to[HOME_N] = {SC_PET, SC_TODO, SC_WATER, SC_ALARM, SC_TIMER, SC_GAMES};
+    int to[HOME_N] = {SC_PET, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_GAMES, SC_SETTINGS};
+    if (to[i] == SC_SCHED || to[i] == SC_TODO) pt_netCmd(NC_SYNC, 0);
     go(to[i]); return;
   }
-  if (hitBack(x, y)) { go(scr == SC_ITEMS ? SC_CATS : scr == SC_ALEDIT ? SC_ALARM : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_ALEDIT ? SC_ALARM : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (scr == SC_SETTINGS) { tapSettings(x, y); return; }
+  if (scr == SC_PORTAL || scr == SC_SCHED) return;
   if (scr == SC_TODO) { tapTodo(y); return; }
   if (scr == SC_WATER) { tapWater(x, y); return; }
   if (scr == SC_ALARM) { tapAlarms(x, y); return; }
