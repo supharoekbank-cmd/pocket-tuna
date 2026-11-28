@@ -1,0 +1,87 @@
+// Pet sync with the web account (same save object the Safari version uses).
+#pragma once
+static const char *ITEM_IDS[34] = {"rice", "fish", "milk", "apple", "egg", "chicken", "icecream", "sushi", "cake",
+  "ball", "yarn", "duck", "beach", "car", "teddy", "kite", "robot",
+  "bath", "hands", "teeth", "potty", "comb", "nails", "spa",
+  "pill", "thermo", "plaster", "vitamin", "honey",
+  "sleep", "nap", "lullaby", "blanket", "pillow"};
+static const char *STN[13] = {"happy", "hungry", "sleep", "sick", "sad", "dirty", "tired", "angry", "sulk", "sorrow", "cry", "coax", "dead"};
+static JsonDocument cloudPet; static bool cloudHave = false, cloudDirty = false; static uint32_t lastPush = 0, lastPeriodic = 0;
+
+static void cloudToP(JsonObject s) {
+  strlcpy(P.name, s["name"] | P.name, sizeof P.name);
+  strlcpy(P.species, s["species"] | "bear", sizeof P.species);
+  P.born = (uint32_t)((uint64_t)(s["born"] | (double)P.born * 1000) / 1000);
+  P.ts = (uint32_t)((uint64_t)(s["ts"] | (double)pt_now() * 1000) / 1000);
+  P.food = s["food"] | 80.0; P.fun = s["fun"] | 80.0; P.energy = s["energy"] | 80.0; P.clean = s["clean"] | 80.0;
+  P.sleeping = s["sleeping"] | false; P.sick = s["sick"] | false; P.stage = s["stage"] | 0; P.lifespan = s["lifespan"] | 30;
+  P.neglect = s["neglect"] | 0.0; P.starveH = s["starveH"] | 0.0; P.sickH = s["sickH"] | 0.0; P.critH = s["critH"] | 0.0; P.pillow = s["pillow"] | 0.0;
+  P.napUntil = (uint32_t)((uint64_t)(s["napUntil"] | 0.0) / 1000); P.vitUntil = (uint32_t)((uint64_t)(s["vitUntil"] | 0.0) / 1000); P.sulkUntil = (uint32_t)((uint64_t)(s["sulkUntil"] | 0.0) / 1000);
+  P.dead = 0;
+  if (s["dead"].is<JsonObject>()) {
+    P.dead = 1; P.deadTs = (uint32_t)((uint64_t)(s["dead"]["ts"] | 0.0) / 1000); P.deadCause = 0;
+    const char *c = s["dead"]["cause"] | ""; for (int i = 0; i < 4; i++) if (!strcmp(c, DEATH[i])) P.deadCause = i;
+  }
+  P.stars = s["stars"] | 0;
+  P.inv = 0;
+  JsonObject it = s["inv"]["it"];
+  for (int i = 0; i < 34; i++) if (it[ITEM_IDS[i]] | 0) P.inv |= (uint64_t)1 << i;
+  P.cntFeed = s["cnt"]["feed"] | 0; P.cntPlay = s["cnt"]["play"] | 0; P.cntBath = s["cnt"]["bath"] | 0; P.cntMed = s["cnt"]["med"] | 0;
+  P.easy = !strcmp(s["diff"] | "", "easy");
+  if (P.stage > 4) P.stage = 4;
+}
+static void PToCloud(JsonObject s) {
+  s["v"] = 2; s["name"] = P.name; s["species"] = P.species;
+  s["born"] = (uint64_t)P.born * 1000ULL; s["ts"] = (uint64_t)P.ts * 1000ULL;
+  s["food"] = P.food; s["fun"] = P.fun; s["energy"] = P.energy; s["clean"] = P.clean;
+  s["sleeping"] = (bool)P.sleeping; s["sick"] = (bool)P.sick; s["stage"] = P.stage; s["lifespan"] = P.lifespan;
+  s["neglect"] = P.neglect; s["starveH"] = P.starveH; s["sickH"] = P.sickH; s["critH"] = P.critH; s["pillow"] = P.pillow;
+  s["napUntil"] = (uint64_t)P.napUntil * 1000ULL; s["vitUntil"] = (uint64_t)P.vitUntil * 1000ULL; s["sulkUntil"] = (uint64_t)P.sulkUntil * 1000ULL;
+  if (P.dead) { s["dead"].to<JsonObject>(); s["dead"]["ts"] = (uint64_t)P.deadTs * 1000ULL; s["dead"]["cause"] = DEATH[P.deadCause]; } else s["dead"] = nullptr;
+  s["stars"] = P.stars;
+  if (!s["inv"].is<JsonObject>()) s["inv"].to<JsonObject>();
+  if (!s["inv"]["it"].is<JsonObject>()) s["inv"]["it"].to<JsonObject>();
+  for (int i = 0; i < 34; i++) if (P.inv >> i & 1) s["inv"]["it"][ITEM_IDS[i]] = 1;
+  if (!s["cnt"].is<JsonObject>()) s["cnt"].to<JsonObject>();
+  s["cnt"]["feed"] = P.cntFeed; s["cnt"]["play"] = P.cntPlay; s["cnt"]["bath"] = P.cntBath; s["cnt"]["med"] = P.cntMed;
+  if (!s["diff"].is<const char *>()) s["diff"] = "normal";
+}
+static int r10(float v) { return ((int)(v + 5) / 10) * 10; }
+static void petCloudTick() {
+  if (loginChanged) { loginChanged = false; cloudHave = false; P.cloudTs = 0; }
+  String *in = nullptr;
+  if (nvMux) { xSemaphoreTake(nvMux, portMAX_DELAY); in = petIn; petIn = nullptr; xSemaphoreGive(nvMux); }
+  if (in) {
+    JsonDocument r;
+    if (!deserializeJson(r, *in) && (r["ok"] | false)) {
+      JsonObject sv = r["save"];
+      cloudHave = true;
+      if (!sv.isNull() && strlen(sv["name"] | "")) {
+        cloudPet.set(sv);
+        uint64_t ts = sv["ts"] | 0.0;
+        if (ts > P.cloudTs + 1500) {
+          bool first = P.cloudTs == 0;
+          cloudToP(sv); P.cloudTs = ts; decay(); placePet(); pt_save(&P, sizeof(P));
+          if (first) { char b[80]; snprintf(b, sizeof b, "โหลด %s จากบัญชีแล้ว", P.name); toast(b); }
+        } else cloudDirty = true;
+      } else { cloudPet.to<JsonObject>(); cloudDirty = true; }
+    }
+    delete in;
+  }
+  if (NV.acct == 1 && cloudHave) {
+    if (millis() - lastPeriodic > 300000) { lastPeriodic = millis(); cloudDirty = true; }
+    if (cloudDirty && millis() - lastPush > 30000) {
+      cloudDirty = false; lastPush = millis();
+      decay();
+      JsonObject s = cloudPet.as<JsonObject>(); if (s.isNull()) s = cloudPet.to<JsonObject>();
+      PToCloud(s); P.cloudTs = (uint64_t)P.ts * 1000ULL;
+      JsonDocument sum;
+      sum["n"] = P.name; sum["sp"] = P.species; sum["born"] = (uint64_t)P.born * 1000ULL; sum["st"] = P.stage;
+      sum["h"] = ""; sum["s"] = ""; sum["a"] = ""; sum["mood"] = STN[petState()]; sum["bg"] = "rpg"; sum["form"] = "";
+      sum["dead"] = (bool)P.dead; sum["died"] = P.dead ? (uint64_t)P.deadTs * 1000ULL : 0;
+      sum["food"] = r10(P.food); sum["fun"] = r10(P.fun); sum["energy"] = r10(P.energy); sum["clean"] = r10(P.clean);
+      String *o = new String("\"p_save\":"); serializeJson(cloudPet, *o); *o += ",\"p_summary\":"; serializeJson(sum, *o);
+      xSemaphoreTake(nvMux, portMAX_DELAY); delete petOut; petOut = o; xSemaphoreGive(nvMux);
+    }
+  }
+}

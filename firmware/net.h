@@ -27,6 +27,8 @@ static JsonDocument appsDoc; static bool haveDoc = false;
 struct PendOp { int cmd; char arg[24]; };
 static PendOp ops[16]; static int nOps = 0;
 static uint32_t lastSync = 0; static bool syncReq = true;
+static String *petIn = nullptr, *petOut = nullptr;   // pet save exchange with the UI thread
+static volatile bool loginChanged = false;
 
 void pt_netCmd(int cmd, const char *arg) {
   if (!netQ) return;
@@ -127,6 +129,7 @@ static bool doSync() {
         String o2; rpc("tama_apps_save", sb, o2);
       }
       buildView();
+      String po; if (rpc("tama_load", body, po) == 200) { xSemaphoreTake(nvMux, portMAX_DELAY); delete petIn; petIn = new String(po); xSemaphoreGive(nvMux); }
       xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 1; NVs.syncAt = time(nullptr); NVs.ver++; xSemaphoreGive(nvMux);
     } else if (!strcmp(r["err"] | "", "auth")) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 2; NVs.ver++; xSemaphoreGive(nvMux); }
   }
@@ -208,7 +211,7 @@ static void doPendingSave() {
     setMsg("Wi-Fi ได้แล้ว กำลังเข้าบัญชี…");
     String tok, usr, err = loginRpc(pendUser, pendPin, tok, usr);
     if (err.length()) { setMsg(err.c_str()); xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 2; NVs.ver++; xSemaphoreGive(nvMux); return; }
-    aUser = usr; aTok = tok; np.putString("au", aUser); np.putString("at", aTok);
+    aUser = usr; aTok = tok; np.putString("au", aUser); np.putString("at", aTok); loginChanged = true;
     xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 1; strlcpy(NVs.user, aUser.c_str(), sizeof NVs.user); NVs.ver++; xSemaphoreGive(nvMux);
   }
   setMsg("เชื่อมต่อสำเร็จ!");
@@ -245,6 +248,11 @@ static void netTask(void *) {
     if (conn && !timeSet && time(nullptr) > 1700000000) { timeSet = true; ntpLocal = time(nullptr) + 7 * 3600; }
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
     if (conn && aTok.length() && (syncReq || millis() - lastSync > 300000)) { syncReq = false; lastSync = millis(); doSync(); }
+    if (conn && aTok.length() && petOut) {
+      xSemaphoreTake(nvMux, portMAX_DELAY); String *o = petOut; petOut = nullptr; xSemaphoreGive(nvMux);
+      String body = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + "," + *o + "}", r;
+      rpc("tama_save", body, r); delete o;
+    }
     vTaskDelay(pdMS_TO_TICKS(web ? 5 : 50));
   }
 }

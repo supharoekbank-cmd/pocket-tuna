@@ -948,6 +948,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     ACC=null;try{localStorage.removeItem(AKEY)}catch(e){}KEY=KEY0;mem=null;if(window.__appsReload)window.__appsReload();
     var p=fixPet(load())||newPet('cat','');if(!$('ovl').hidden)closeOv();adopt(p);showAuth(expired?'ต้องล็อกอินใหม่อีกครั้ง':'');
   }
+  var PADOPT=0;function petPull(){if(!ACC||CL.busy)return;rpc('tama_load',{p_user:ACC.user,p_token:ACC.token}).then(function(r){var cs=r&&r.ok?fixPet(r.save):null;if(cs&&cs.ts>Math.max(CL.last||0,PADOPT)+2000){PADOPT=cs.ts;adopt(cs)}},function(){})}
+  setInterval(function(){if(!document.hidden)petPull()},60000);
   function boot(){
     $('au-in').onclick=function(){doAuth(false)};
     var chkT;$('au-user').addEventListener('input',function(){clearTimeout(chkT);var u=$('au-user').value.trim(),el=$('au-chk');el.textContent='';if(u.length<3)return;
@@ -957,7 +959,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
         else{el.style.color='#ffd166';el.textContent='ชื่อนี้มีคนใช้แล้ว · ถ้าเป็นของคุณให้กดเข้าสู่ระบบ'}},function(){})},400)});$('au-reg').onclick=function(){doAuth(true)};
     $('au-guest').onclick=function(){$('auth').hidden=true;try{localStorage.setItem(AKEY+'-guest','1')}catch(e){}};
     $('ac-btn').onclick=function(){if(ACC)logout(false);else{closeOv();showAuth('')}};
-    document.addEventListener('visibilitychange',function(){if(document.hidden&&ACC&&CL.dirty&&!CL.busy)cloudSave(true,true);if(document.hidden&&APS.t){clearTimeout(APS.t);APS.t=null;appsPush()}else if(!document.hidden)appsPull()});
+    document.addEventListener('visibilitychange',function(){if(document.hidden&&ACC&&CL.dirty&&!CL.busy)cloudSave(true,true);if(document.hidden&&APS.t){clearTimeout(APS.t);APS.t=null;appsPush()}else if(!document.hidden){appsPull();petPull()}});
     if(!ACC){var g=null;try{g=localStorage.getItem(AKEY+'-guest')}catch(e){}if(!g)showAuth('');return}
     CL.busy=true;var ts0=S.ts||0,had=!!S.name;
     rpc('tama_load',{p_user:ACC.user,p_token:ACC.token}).then(function(r){

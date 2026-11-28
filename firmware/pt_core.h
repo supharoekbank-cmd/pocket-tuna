@@ -203,8 +203,14 @@ struct Pet {
   uint64_t inv;
   uint32_t cntFeed, cntPlay, cntBath, cntMed;
   char name[40];
+  char species[12];
+  uint64_t cloudTs;   // ms timestamp of the cloud save we last pushed or adopted
+  uint8_t easy;
 };
-#define PET_MAGIC 0x50540002
+#define PET_MAGIC 0x50540003
+static const char *SPN[10] = {"cat", "dog", "hamster", "bird", "chicken", "otter", "bear", "tiger", "monkey", "rabbit"};
+static const char *SPTH[10] = {"แมว", "หมา", "แฮมสเตอร์", "นก", "ไก่", "นาก", "หมี", "เสือ", "ลิง", "กระต่าย"};
+static int spIdx(const char *s) { for (int i = 0; i < 10; i++) if (!strcmp(s, SPN[i])) return i; return 6; }
 static Pet P;
 static const char *DEATH[] = {"แก่ชรา (จากไปอย่างสงบ)", "อดอาหาร", "ป่วยหนักไม่ได้รักษา", "ถูกปล่อยปละละเลย"};
 
@@ -215,6 +221,7 @@ static void newPet() {
   P.food = 80; P.fun = 80; P.energy = 90; P.clean = 100;
   P.lifespan = 30 + pt_rand(7); P.stars = 3; P.scene = 0;
   strncpy(P.name, NAMES[pt_rand(12)], sizeof(P.name) - 1);
+  strcpy(P.species, "bear");
 }
 static float ageDays() { return ((P.dead ? P.deadTs : pt_now()) - P.born) / 86400.0f; }
 static int stageIdx() { float d = ageDays(); for (int i = 0; i < 4; i++) if (d < STAGES[i].end) return i; return 4; }
@@ -241,6 +248,7 @@ static void decay() {
   P.ts = now;
   uint32_t life = P.born + P.lifespan * 86400u;
   if (now >= life) die(0, life);
+  else if (P.easy) {}
   else if (P.starveH >= 36) die(1, now);
   else if (P.sickH >= 48) die(2, now);
   else if (P.critH >= 48) die(3, now);
@@ -412,7 +420,9 @@ static void drawPet() {
   uint16_t tint = 0; uint8_t ta = 0;
   if (st == ST_SICK) { tint = RGB(120, 200, 90); ta = 70; }
   if (st == ST_DEAD) { tint = RGB(200, 200, 210); ta = 150; }
-  if (walking && dir) sprite(BEAR_W, SPR_W, SPR_H, sx - SPR_W / 2, sy - SPR_H + bob, dir > 0, tint, ta);
+  int si = spIdx(P.species);
+  if (si != 6) { const uint16_t *im = SPRS[si][st]; if (st == ST_SICK || st == ST_DEAD) ta = 0; sprite(im, WSP, WSP, sx - WSP / 2, sy - WSP + 4 + bob, walking && dir > 0, tint, ta); }
+  else if (walking && dir) sprite(BEAR_W, SPR_W, SPR_H, sx - SPR_W / 2, sy - SPR_H + bob, dir > 0, tint, ta);
   else sprite(BEAR_S, SPR_W, SPR_H, sx - SPR_W / 2, sy - SPR_H + bob, false, tint, ta);
   if (st == ST_SLEEP)
     for (int k = 0; k < 3; k++) { int t = (frameN + k * 20) % 60; text(F26, "z", sx + 22 + k * 10 + t / 6, sy - SPR_H - t / 2 + 4, 0xFFFF, 255 - t * 4); }
@@ -588,7 +598,7 @@ static void drawScenes() {
 static void drawInfo() {
   rect(4, 11, 360, 426, NAVY, 240);
   char b[80]; int y = 86;
-  snprintf(b, sizeof b, "%s · %s", P.name, STAGES[P.stage].n); text(F32, b, 20, y, 0xFFFF); y += 46;
+  snprintf(b, sizeof b, "%s · %s · %s", P.name, SPTH[spIdx(P.species)], STAGES[P.stage].n); text(F32, b, 20, y, 0xFFFF); y += 46;
   float ad = ageDays();
   snprintf(b, sizeof b, "อายุ %d วัน %d ชม.", (int)ad, (int)((ad - (int)ad) * 24)); text(F26, b, 20, y, RGB(174, 183, 245)); y += 42;
   const char *lb[4] = {"อิ่ม", "สุข", "พลัง", "สะอาด"};
@@ -717,7 +727,7 @@ static void drawHome() {
     int x = 14 + (i % 2) * 174, yy = 132 + (i / 2) * (HT_H + 10) - (int)listScroll;
     if (yy > 437 || yy + HT_H < 11) continue;
     rrect(x, yy, HT_W, HT_H, 26, 0xFFFF, 26);
-    if (i == 0) sprite(BEAR_S, SPR_W, SPR_H, x + HT_W / 2 - SPR_W / 2 + 10, yy + 2, false);
+    if (i == 0) { int si = spIdx(P.species); if (si != 6) sprite(SPRS[si][0], WSP, WSP, x + HT_W / 2 - WSP / 2, yy - 6, false); else sprite(BEAR_S, SPR_W, SPR_H, x + HT_W / 2 - SPR_W / 2 + 10, yy + 2, false); }
     else iconS(*EMOJI[HOME_E[i]], x + HT_W / 2 - 30, yy + 8, 60);
     textC(F26, HOME_L[i], x + HT_W / 2, yy + 72, 0xFFFF);
     if (i == 1) { int n = 0; for (int k = 0; k < 6; k++) n += A.todo[k]; if (n < 6) { snprintf(b, sizeof b, "%d", 6 - n); disc(x + HT_W - 22, yy + 20, 15, RGB(255, 93, 122)); textC(F20, b, x + HT_W - 22, yy + 7, 0xFFFF); } }

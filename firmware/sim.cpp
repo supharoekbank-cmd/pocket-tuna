@@ -37,12 +37,12 @@ int main(int argc, char **argv) {
   NV.nev = 2; strcpy(NV.ev[0].id, "e1"); strcpy(NV.ev[0].t, "ไปหาหมอฟัน"); todayStr(NV.ev[0].d); strcpy(NV.ev[0].tm, "15:30");
   strcpy(NV.ev[1].id, "e2"); strcpy(NV.ev[1].t, "วันเกิดคุณยาย"); dayStr(localDay() + 1, NV.ev[1].d); NV.ev[1].tm[0] = 0;
   NV.waterCup = 350; NV.waterGoal = 2000; NV.waterToday = 700; NV.ver = 1;
+  strcpy(P.species, "cat"); strcpy(P.name, "ส้มโอ");
   run(10); dump("f0_home.raw");
-  ptTouch(true, 200, 400); run(1); ptTouch(true, 200, 250); run(1); ptTouch(false, 200, 250); run(2); dump("f1_home_scrolled.raw");
-  go(SC_TODO); listScroll = 400; run(2); dump("f2_todo_family.raw");
-  go(SC_SCHED); run(2); dump("f3_sched.raw");
-  go(SC_WATER); run(2); dump("f4_water.raw");
-  go(SC_SETTINGS); run(2); dump("f5_settings.raw");
-  strcpy(NV.apName, "PocketTuna-3F2A"); go(SC_PORTAL); run(2); dump("f6_portal.raw");
+  go(SC_PET); run(40); dump("f1_pet_cat.raw");
+  run(60); dump("f2_pet_walk.raw");
+  P.food = 10; run(5); dump("f3_hungry.raw");
+  strcpy(P.species, "rabbit"); P.sleeping = 1; run(5); dump("f4_rabbit_sleep.raw");
+  go(SC_INFO); run(2); dump("f5_info.raw");
   return 0;
 }

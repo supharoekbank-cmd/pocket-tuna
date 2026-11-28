@@ -12,6 +12,7 @@
 #include "es8311.h"
 #include "pt_core.h"
 #include "net.h"
+#include "petcloud.h"
 
 #define BRIGHT 200
 #define DIM_MS 45000
@@ -48,7 +49,7 @@ uint32_t pt_now() { return localNow() - TZ_OFFSET; }
 int pt_hour() { return (localNow() / 3600) % 24; }
 int pt_min() { return (localNow() / 60) % 60; }
 uint32_t pt_rand(uint32_t n) { return n ? esp_random() % n : 0; }
-void pt_save(const void *p, int len) { prefs.putBytes("pet", p, len); }
+void pt_save(const void *p, int len) { prefs.putBytes("pet", p, len); cloudDirty = true; }
 void pt_saveK(const char *k, const void *p, int len) { prefs.putBytes(k, p, len); }
 bool pt_loadK(const char *k, void *p, int len) { return prefs.getBytesLength(k) == (size_t)len && prefs.getBytes(k, p, len) == (size_t)len; }
 bool pt_load(void *p, int len) { return prefs.getBytesLength("pet") == (size_t)len && prefs.getBytes("pet", p, len) == (size_t)len; }
@@ -92,6 +93,7 @@ static void audioInit() {
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 2, nullptr, 0);
   audioOK = true;
 }
+
 
 static void setRtcLocal(uint32_t t);
 static void setRtcFromBuild() {
@@ -172,6 +174,7 @@ void loop() {
   if (rtcOK && t0 - lastSync > 60000) { lastSync = t0; rtcBase = readRtcLocal(); rtcBaseMs = millis(); }
 
   netPull();
+  petCloudTick();
   if (ntpLocal) { uint32_t t = ntpLocal; ntpLocal = 0; rtcBase = t; rtcBaseMs = millis(); if (rtcOK) setRtcLocal(t); }
   int x = 0, y = 0;
   bool down = readTouch(x, y);

@@ -32,6 +32,21 @@ for nm, f in (('BEAR_S', 'south.png'), ('BEAR_W', 'west.png')):
     im = Image.open(D + f).convert('RGBA').crop(bb).resize((80, 69), Image.NEAREST)
     a += carr(nm, [KEY if p[3] < 128 else c565(*p[:3]) for p in im.getdata()])
 a += 'const int SPR_W=80,SPR_H=69;\n'
+SPN = ['cat', 'dog', 'hamster', 'bird', 'chicken', 'otter', 'bear', 'tiger', 'monkey', 'rabbit']
+STN = ['happy', 'hungry', 'sleep', 'sick', 'sad', 'dirty', 'tired', 'angry', 'sulk', 'sorrow', 'cry', 'coax', 'dead']
+tbl = []
+for sp in SPN:
+    row = []
+    for st in STN:
+        if sp == 'bear':
+            row.append('0'); continue
+        im = Image.open(E + 'sprites/%s_%s.png' % (sp, st)).convert('RGBA')
+        nm = 'SP_%s_%s' % (sp.upper(), st.upper())
+        a += carr(nm, [KEY if p[3] < 128 else c565(*p[:3]) for p in im.getdata()])
+        row.append(nm)
+    tbl.append('{' + ','.join(row) + '}')
+a += 'const uint16_t* const SPRS[10][13]={' + ',\n'.join(tbl) + '};\nconst int WSP=80;\n'
+
 open(OUT + 'assets.h', 'w').write(a)
 
 # ---------------- icons (RGB565 + 8-bit alpha)
