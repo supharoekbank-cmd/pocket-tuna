@@ -157,7 +157,7 @@ void setup() {
   if (bootMagic != 0x7A11) { bootMagic = 0x7A11; bootCount = 0; }
   bootCount++;
   rstName = reasonStr(esp_reset_reason());
-  Serial.printf("Pocket Tuna v1.1 boot %u reason %s\n", (unsigned)bootCount, rstName);
+  Serial.printf("Pocket Tuna v1.2 boot %u reason %s\n", (unsigned)bootCount, rstName);
   Wire.begin(IIC_SDA, IIC_SCL);
   if (expander.begin(0x20)) {
     expander.pinMode(0, OUTPUT); expander.pinMode(1, OUTPUT); expander.pinMode(2, OUTPUT);
@@ -204,8 +204,10 @@ void loop() {
 
   // ---- power saving
   if (screenOn) {
-    if (now - lastTouch > OFF_MS) { screenOn = false; setBright(0); }
-    else if (now - lastTouch > DIM_MS && bright == BRIGHT) setBright(40);
+    // v1.2 fix: measure idle time with a fresh millis() (lastTouch may be newer than 'now')
+    uint32_t idle = millis() - lastTouch;
+    if (idle > OFF_MS) { screenOn = false; setBright(0); }
+    else if (idle > DIM_MS && bright == BRIGHT) setBright(40);
   }
   if (!screenOn) { delay(60); return; }
 
@@ -249,7 +251,7 @@ void loop() {
   cv->setTextSize(1);
   cv->setTextColor(0x8410);
   cv->setCursor(8, SH - 9);
-  cv->printf("v1.1 boot %u %s tap %u", (unsigned)bootCount, rstName, (unsigned)taps);
+  cv->printf("v1.2 boot %u %s tap %u", (unsigned)bootCount, rstName, (unsigned)taps);
   cv->flush();
   frameN++;
   uint32_t el = millis() - now;
