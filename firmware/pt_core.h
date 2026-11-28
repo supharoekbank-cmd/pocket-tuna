@@ -367,7 +367,7 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
@@ -576,9 +576,12 @@ static void drawMenu() {
   bigRow(0, &TAB_CARE, "เลี้ยง", false, "อาหาร ของเล่น ยา นอน", RGB(174, 183, 245));
   bigRow(1, &TAB_SCENE, "ฉาก", false, SCENES[P.scene].name, RGB(174, 183, 245));
   bigRow(2, &TAB_INFO, "ข้อมูล", false, STMSG[petState()], RGB(174, 183, 245));
-  bigRow(3, &TAB_HOME, "หน้าหลัก", false, "นาฬิกา · แอป · เกม", RGB(174, 183, 245));
+  bigRow(3, &TAB_HOME, "หน้าหลัก", false, "นาฬิกา · แอป", RGB(174, 183, 245));
+  bigRow(4, EMOJI[43], "มินิเกม", false, "เล่นได้ดาว", RGB(174, 183, 245));
+  bigRow(5, EMOJI[63], "เพื่อน", false, "สัตว์ของทุกคน", RGB(174, 183, 245));
+  bigRow(6, EMOJI[60], "ตั้งค่า", false, "Wi-Fi · บัญชี · ตรวจระบบ", RGB(174, 183, 245));
   panelHeader("เมนู", false);
-  scrollBar(listMax(4, ROW_H));
+  scrollBar(listMax(7, ROW_H));
 }
 static void drawCats() {
   rect(4, 11, 360, 426, NAVY, 240);
@@ -739,15 +742,16 @@ static void timerTick() {
     if (tmLeft == 0) { tmRun = false; tmLeft = tmTotal; startRing("หมดเวลาแล้ว!"); }
   }
 }
-static void netApply(); static void remindersCheck();
+static void netApply(); static void remindersCheck(); static void cloudAlarmsCheck(); static void webTimerTick(); static bool useCloudAlarms();
 // called every loop (also while the screen is off)
 static void ptBackground() {
-  appsNewDay(); netApply(); alarmsCheck(); remindersCheck(); timerTick(); ringTick();
+  appsNewDay(); netApply(); if (useCloudAlarms()) cloudAlarmsCheck(); else alarmsCheck(); remindersCheck(); timerTick(); webTimerTick(); ringTick();
   if (appsDirty && frameN % 60 == 0) { pt_saveK("apps", &A, sizeof(A)); appsDirty = false; }
 }
 
-struct NetTodo { char id[20]; char t[72]; char tm[6]; char due[11]; uint8_t done; };
-struct NetEv { char id[20]; char t[72]; char d[11]; char tm[6]; };
+struct NetTodo { char id[20]; char t[124]; char tm[6]; char due[11]; uint8_t done; };
+struct NetEv { char id[20]; char t[124]; char d[11]; char tm[6]; };
+struct NetAl { char id[20]; char tm[6]; char l[96]; uint8_t on, days; };   // days bit0=Sun..bit6=Sat
 struct Friend { char k[17], u[33], n[41], sp[10], mood[8], h[6], s[6], a[6]; uint8_t dead, liked; uint16_t likes; };
 struct Contact { char u[17], name[33], sp[10]; uint8_t st; uint16_t unread; };
 struct WtMsg { int32_t id; uint8_t me, heard; float secs; };
@@ -760,7 +764,8 @@ struct NetView {
   uint32_t syncAt;   // unix seconds of last good sync
   int ntodo; NetTodo todo[24];
   int nev; NetEv ev[24];
-  int waterCup, waterGoal, waterToday;
+  int waterCup, waterGoal, waterToday; int wlog[7];   // wlog[6] = today
+  int nal; NetAl al[12];
   int nfr; Friend fr[30];
   int ncon; Contact con[12];
   int nth; WtMsg th[12];
@@ -771,10 +776,12 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.1"
+#define FW_VER "5.2"
 
 static NetView NV;
-enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND };
+enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
+       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL };
+#define NC_IS_OP(c) ((c) == NC_TODO || (c) == NC_WATER || ((c) >= NC_TODO_CLR && (c) <= NC_EV_DEL))
 void pt_netCmd(int cmd, const char *arg);
 
 static void todayStr(char *o) { int y, m, d; civil(localDay(), y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
@@ -1408,6 +1415,8 @@ static void tapWtChat(int x, int y) {
   }
 }
 
+static void go(int s);
+#include "webapps.h"
 // ---------- frame
 static void ptFrame() {
   const Scene &s = SCENES[P.scene];
@@ -1429,7 +1438,8 @@ static void ptFrame() {
   if (playT > 0) { playT--; if (playT % 40 == 0) hearts(1); } if (toyT > 0) toyT--;
 
   memset(fb, 0, SW * SH * 2);
-  if (scr == SC_PET) {
+  if (wOwns(scr)) wDraw();
+  else if (scr == SC_PET) {
     for (int y = 0; y < BG_H; y++) memcpy(fb + (y + 11) * SW + 4, s.bg + y * BG_W, BG_W * 2);
     if (P.clean < 40 && !P.sleeping) { const Icon &pp = *EMOJI[EMO_POOP]; iconHalf(pp, DX(s.fp[0].x1 + 18), DY(s.wy1) - pp.h / 2); }
     drawPet(); drawEffects(); drawOverlays(); drawHUD();
@@ -1464,10 +1474,11 @@ static int downX, downY, lastY; static uint32_t downAt; static bool dragging = f
 static bool hitBack(int x, int y) { return y < 74 && x < 130; }
 static bool hitClose(int x, int y) { return y < 74 && x > 290; }
 static float curMax() {
+  if (wOwns(scr)) return wMax();
   if (scr == SC_ITEMS) return itemsMax();
   if (scr == SC_CATS) return listMax(5, ROW_H);
   if (scr == SC_SCENE) return listMax(NSCENE, ROW_H);
-  if (scr == SC_MENU) return listMax(4, ROW_H);
+  if (scr == SC_MENU) return listMax(7, ROW_H);
   if (scr == SC_TODO) { int ix[24]; return listMax(TODO_N + todoVisible(ix), ROW_H); }
   if (scr == SC_SCHED) return schedMax();
   if (scr == SC_FRIENDS) return listMax(NV.nfr, ROW_H);
@@ -1497,10 +1508,12 @@ static void ptTap(int x, int y) {
     if (hitClose(x, y)) { go(SC_PET); return; }
     int r = rowAt(y);
     if (r == 0) go(SC_CATS); else if (r == 1) go(SC_SCENE); else if (r == 2) go(SC_INFO); else if (r == 3) go(SC_HOME);
+    else if (r == 4) go(SC_GAMES); else if (r == 5) { pt_netCmd(NC_FRIENDS, 0); go(SC_FRIENDS); } else if (r == 6) go(SC_SETTINGS);
     return;
   }
   if (scr == SC_RING) { tapRing(x, y); return; }
   if (scr == SC_GAME) { tapGame(x, y); return; }
+  if (wOwns(scr)) { wTap(x, y); return; }
   if (scr == SC_HOME) {
     int yy = y + (int)listScroll - 132;
     if (yy < 0 || yy % (HT_H + 10) >= HT_H) return;
@@ -1512,7 +1525,7 @@ static void ptTap(int x, int y) {
     if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
     go(to[i]); return;
   }
-  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_ALEDIT ? SC_ALARM : scr == SC_WTCHAT ? SC_WALKIE : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_WTCHAT ? SC_WALKIE : (scr == SC_GAMES || scr == SC_FRIENDS || scr == SC_SETTINGS) ? SC_MENU : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
   if (scr == SC_SETTINGS) { tapSettings(x, y); return; }
   if (scr == SC_PORTAL || scr == SC_SCHED) return;
   if (scr == SC_FRIENDS) { tapFriends(x, y); return; }

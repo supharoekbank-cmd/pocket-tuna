@@ -20,7 +20,7 @@ static void crumb(const char *s) { strlcpy(bcNet, s, sizeof bcNet); }
 static NetView NVs;                 // staging copy owned by the net task
 static SemaphoreHandle_t nvMux;
 static volatile uint32_t ntpLocal = 0;   // set when NTP gives a time (local seconds)
-struct NetCmd { int cmd; char arg[24]; };
+struct NetCmd { int cmd; char arg[64]; };
 static QueueHandle_t netQ;
 static Preferences np;
 static String wSsid, wPass, aUser, aTok;
@@ -30,7 +30,7 @@ static String scanOpts;
 static String pendSsid, pendPass, pendUser, pendPin; static bool pendSave = false;
 static uint32_t portalStopAt = 0;
 static JsonDocument appsDoc; static bool haveDoc = false;
-struct PendOp { int cmd; char arg[24]; };
+struct PendOp { int cmd; char arg[64]; };
 static PendOp ops[16]; static int nOps = 0;
 static uint32_t lastSync = 0; static bool syncReq = true;
 static String *petIn = nullptr, *petOut = nullptr;   // pet save exchange with the UI thread
@@ -86,6 +86,10 @@ static void setSync(const char *m) { xSemaphoreTake(nvMux, portMAX_DELAY); strlc
 static String jstr(const String &s) { JsonDocument d; d.set(s); String o; serializeJson(d, o); return o; }
 
 // ---- build the UI view from the apps JSON
+static void u8cpy(char *d, const char *s, size_t n) {   // strlcpy that never cuts a UTF-8 character in half
+  strlcpy(d, s, n); size_t l = strlen(d);
+  if (l == n - 1) { size_t k = l; while (k > 0 && ((uint8_t)d[k - 1] & 0xC0) == 0x80) k--; if (k > 0 && ((uint8_t)d[k - 1] & 0x80)) { uint8_t c = d[k - 1]; size_t need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; if (l - (k - 1) < need) d[k - 1] = 0; } }
+}
 static void buildView() {
   xSemaphoreTake(nvMux, portMAX_DELAY);
   NVs.ntodo = 0; NVs.nev = 0;
@@ -93,17 +97,17 @@ static void buildView() {
   for (JsonObject t : td) {
     if (NVs.ntodo >= 24) break;
     NetTodo &o = NVs.todo[NVs.ntodo++];
-    strlcpy(o.id, t["id"] | "", sizeof o.id); strlcpy(o.t, t["t"] | "", sizeof o.t);
+    strlcpy(o.id, t["id"] | "", sizeof o.id); u8cpy(o.t, t["t"] | "", sizeof o.t);
     strlcpy(o.tm, t["tm"] | "", sizeof o.tm); strlcpy(o.due, t["due"] | "", sizeof o.due); o.done = t["done"] | false;
   }
-  char today[12]; localDate(today);
+  char today[12], from[12]; localDate(today); localDate(from, -7);
   JsonArray ev = appsDoc["ev"].as<JsonArray>();
   for (JsonObject e : ev) {
     const char *d = e["d"] | "";
-    if (strcmp(d, today) < 0) continue;
+    if (strcmp(d, from) < 0) continue;
     if (NVs.nev >= 24) break;
     NetEv &o = NVs.ev[NVs.nev++];
-    strlcpy(o.id, e["id"] | "", sizeof o.id); strlcpy(o.t, e["t"] | "", sizeof o.t); strlcpy(o.d, d, sizeof o.d); strlcpy(o.tm, e["tm"] | "", sizeof o.tm);
+    strlcpy(o.id, e["id"] | "", sizeof o.id); u8cpy(o.t, e["t"] | "", sizeof o.t); strlcpy(o.d, d, sizeof o.d); strlcpy(o.tm, e["tm"] | "", sizeof o.tm);
   }
   // sort events by date+time
   for (int i = 1; i < NVs.nev; i++) for (int j = i; j > 0; j--) {
@@ -113,25 +117,48 @@ static void buildView() {
   }
   JsonObject w = appsDoc["water"];
   NVs.waterCup = w["cup"] | 250; NVs.waterGoal = w["goal"] | 2000; NVs.waterToday = w["log"][today] | 0;
+  for (int i = 0; i < 7; i++) { char dk[12]; localDate(dk, i - 6); NVs.wlog[i] = w["log"][dk] | 0; }
+  NVs.nal = 0;
+  for (JsonObject a : appsDoc["alarms"].as<JsonArray>()) {
+    if (NVs.nal >= 12) break;
+    NetAl &o = NVs.al[NVs.nal++]; memset(&o, 0, sizeof o);
+    strlcpy(o.id, a["id"] | "", sizeof o.id); strlcpy(o.tm, a["tm"] | "07:00", sizeof o.tm); u8cpy(o.l, a["l"] | "", sizeof o.l); o.on = a["on"] | false;
+    for (int dd : a["days"].as<JsonArray>()) if (dd >= 0 && dd < 7) o.days |= 1 << dd;
+  }
   NVs.ver++;
   xSemaphoreGive(nvMux);
 }
+static void applyOne(const PendOp &op) {
+  char today[12]; localDate(today);
+  if (!appsDoc["water"].is<JsonObject>()) { appsDoc["water"]["cup"] = 250; appsDoc["water"]["goal"] = 2000; }
+  if (!appsDoc["alarms"].is<JsonArray>()) appsDoc["alarms"].to<JsonArray>();
+  switch (op.cmd) {
+    case NC_TODO:
+      for (JsonObject t : appsDoc["todo"].as<JsonArray>()) if (!strcmp(t["id"] | "", op.arg)) {
+        bool d = !(t["done"] | false); t["done"] = d;
+        if (d) t["doneAt"] = (uint64_t)time(nullptr) * 1000ULL; else t["doneAt"] = 0;
+      }
+      break;
+    case NC_WATER: { int cup = appsDoc["water"]["cup"] | 250, v = appsDoc["water"]["log"][today] | 0; v += atoi(op.arg) * cup; if (v < 0) v = 0; appsDoc["water"]["log"][today] = v; break; }
+    case NC_TODO_CLR: { JsonArray t = appsDoc["todo"]; for (int i = t.size() - 1; i >= 0; i--) if (t[i]["done"] | false) t.remove(i); break; }
+    case NC_CUP: appsDoc["water"]["cup"] = atoi(op.arg); break;
+    case NC_GOAL: { int g = (appsDoc["water"]["goal"] | 2000) + atoi(op.arg); appsDoc["water"]["goal"] = g < 500 ? 500 : g > 6000 ? 6000 : g; break; }
+    case NC_AL_TOG: for (JsonObject a : appsDoc["alarms"].as<JsonArray>()) if (!strcmp(a["id"] | "", op.arg)) a["on"] = !(a["on"] | false); break;
+    case NC_AL_DEL: { JsonArray t = appsDoc["alarms"]; for (int i = t.size() - 1; i >= 0; i--) if (!strcmp(t[i]["id"] | "", op.arg)) t.remove(i); break; }
+    case NC_EV_DEL: { JsonArray t = appsDoc["ev"]; for (int i = t.size() - 1; i >= 0; i--) if (!strcmp(t[i]["id"] | "", op.arg)) t.remove(i); break; }
+    case NC_AL_SAVE: {   // "id|HH:MM|mask"
+      char id[24] = "", tm[6] = "07:00"; int mask = 127; const char *p = op.arg, *q = strchr(p, '|');
+      if (q) { size_t n = q - p; if (n > 22) n = 22; memcpy(id, p, n); id[n] = 0; strlcpy(tm, q + 1, sizeof tm); const char *r = strchr(q + 1, '|'); if (r) mask = atoi(r + 1); }
+      JsonObject a;
+      if (id[0]) for (JsonObject x : appsDoc["alarms"].as<JsonArray>()) if (!strcmp(x["id"] | "", id)) a = x;
+      if (a.isNull()) { a = appsDoc["alarms"].as<JsonArray>().add<JsonObject>(); a["id"] = id[0] ? String(id) : String((uint32_t)time(nullptr), 36) + String((uint32_t)esp_random() % 1679616, 36); a["l"] = ""; }
+      a["tm"] = tm; a["on"] = true; JsonArray d = a["days"].to<JsonArray>(); for (int i = 0; i < 7; i++) if (mask >> i & 1) d.add(i);
+      break; }
+  }
+}
 static bool applyOps() {
   if (!nOps) return false;
-  char today[12]; localDate(today);
-  for (int i = 0; i < nOps; i++) {
-    if (ops[i].cmd == NC_TODO) {
-      for (JsonObject t : appsDoc["todo"].as<JsonArray>()) if (!strcmp(t["id"] | "", ops[i].arg)) {
-        bool d = !(t["done"] | false); t["done"] = d;
-        if (d) t["doneAt"] = (uint64_t)time(nullptr) * 1000ULL; else t.remove("doneAt");
-      }
-    } else if (ops[i].cmd == NC_WATER) {
-      if (!appsDoc["water"].is<JsonObject>()) { appsDoc["water"]["cup"] = 250; appsDoc["water"]["goal"] = 2000; }
-      int cup = appsDoc["water"]["cup"] | 250, v = appsDoc["water"]["log"][today] | 0;
-      v += atoi(ops[i].arg) * cup; if (v < 0) v = 0;
-      appsDoc["water"]["log"][today] = v;
-    }
-  }
+  for (int i = 0; i < nOps; i++) applyOne(ops[i]);
   nOps = 0;
   appsDoc["ts"] = (uint64_t)time(nullptr) * 1000ULL;
   return true;
@@ -379,6 +406,7 @@ static void netTask(void *) {
   strlcpy(NVs.ssid, wSsid.c_str(), sizeof NVs.ssid); strlcpy(NVs.user, aUser.c_str(), sizeof NVs.user);
   NVs.acct = aTok.length() ? 1 : 0; NVs.wifi = wSsid.length() ? 1 : 0; NVs.ver++;
   xSemaphoreGive(nvMux);
+  if (!aTok.length()) { appsDoc.to<JsonObject>(); haveDoc = true; buildView(); }   // no account: same empty apps as the web
   WiFi.mode(WIFI_STA); WiFi.setSleep(true);
   if (wSsid.length()) WiFi.begin(wSsid.c_str(), wPass.c_str());
   bool timeSet = false; uint32_t lastTry = millis(); bool wasConn = false;
@@ -395,7 +423,10 @@ static void netTask(void *) {
       else if (c.cmd == NC_WT_THREAD) { if (WiFi.status() == WL_CONNECTED && aTok.length()) loadThread(c.arg); }
       else if (c.cmd == NC_WT_PLAY) { if (WiFi.status() == WL_CONNECTED && aTok.length()) playMsg(atol(c.arg)); }
       else if (c.cmd == NC_WT_SEND) { if (WiFi.status() == WL_CONNECTED && aTok.length()) sendRec(c.arg); else toast("ยังไม่ได้ต่อเน็ต"); }
-      else if ((c.cmd == NC_TODO || c.cmd == NC_WATER) && nOps < 16) { ops[nOps].cmd = c.cmd; strlcpy(ops[nOps].arg, c.arg, sizeof ops[nOps].arg); nOps++; syncReq = true; }
+      else if (NC_IS_OP(c.cmd) && nOps < 16) {
+        ops[nOps].cmd = c.cmd; strlcpy(ops[nOps].arg, c.arg, sizeof ops[nOps].arg); nOps++; syncReq = true;
+        if (haveDoc) { applyOne(ops[nOps - 1]); buildView(); }   // show it now; re-applied on the fresh server copy at sync
+      }
     }
     if (web) { dns->processNextRequest(); web->handleClient(); if (pendSave) doPendingSave(); if (portalStopAt && millis() > portalStopAt) { portalStopAt = 0; portalStop(); } }
     bool conn = WiFi.status() == WL_CONNECTED;
