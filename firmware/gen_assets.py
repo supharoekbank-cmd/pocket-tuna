@@ -60,7 +60,8 @@ EMO = ['🍚', '🐟', '🥛', '🍎', '🍳', '🍗', '🍦', '🍣', '🎂',
        '🛁', '🧼', '🪥', '🚽', '🪮', '✂️', '🫧',
        '💊', '🌡️', '🩹', '🍊', '🍯',
        '🌙', '😴', '🎵', '🧣', '🛏️',
-       '🔒', '⭐', '💩', '🫧']
+       '🔒', '⭐', '💩', '🫧',
+       '📖', '✅', '💧', '⏰', '⏱️', '🎮', '🎈', '🐶', '🐱', '🐰', '🐼', '🐸', '🐵', '🐯', '🐷', '🍓', '🌸', '🍪', '🐣', '🏆', '📅', '🌞']
 for i, e in enumerate(EMO):
     icons.append(('EMO%d' % i, emoji(e, 72)))
 icons.append(('EMO_BIG_STAR', emoji('⭐', 24)))
@@ -105,7 +106,7 @@ h += 'const Icon* const EMOJI[]={%s};\n' % ','.join('&EMO%d' % i for i in range(
 open(OUT + 'icons.h', 'w').write(h)
 
 # ---------------- fonts (4-bit alpha, Thai + Latin)
-CHARS = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(0x0E01, 0x0E5C) if c not in range(0x0E3B, 0x0E3F)] + list('·…‹›–—°×')
+CHARS = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(0x0E01, 0x0E5C) if c not in range(0x0E3B, 0x0E3F)] + list('·…‹›–—°×−')
 
 
 def font(name, size):
@@ -146,5 +147,7 @@ def font(name, size):
 fh = '#pragma once\n#include <Arduino.h>\nstruct Glyph{uint16_t cp;int8_t x,y;uint8_t w,h,adv;uint32_t off;};\nstruct Font{const Glyph*g;const uint8_t*bits;uint16_t n;uint8_t size,asc;};\n'
 for nm, sz in (('F16', 16), ('F20', 20), ('F26', 26), ('F32', 32)):
     fh += font(nm, sz)
+CHARS = list('0123456789:.-/ ')
+fh += font('F72', 72)
 open(OUT + 'fonts.h', 'w').write(fh)
 print('ok', len(icons), 'icons')

@@ -18,6 +18,8 @@ int pt_min();
 uint32_t pt_rand(uint32_t n);
 void pt_save(const void *p, int len);
 bool pt_load(void *p, int len);
+void pt_saveK(const char *k, const void *p, int len);
+bool pt_loadK(const char *k, void *p, int len);
 void pt_beep(int f, int ms);
 
 #define SW 368
@@ -355,8 +357,8 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO };
-static int scr = SC_PET;
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING };
+static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
 static const uint16_t PINK = 0xFCF7;   // #ff9fbd
@@ -524,7 +526,9 @@ static void drawMenu() {
   bigRow(0, &TAB_CARE, "เลี้ยง", false, "อาหาร ของเล่น ยา นอน", RGB(174, 183, 245));
   bigRow(1, &TAB_SCENE, "ฉาก", false, SCENES[P.scene].name, RGB(174, 183, 245));
   bigRow(2, &TAB_INFO, "ข้อมูล", false, STMSG[petState()], RGB(174, 183, 245));
+  bigRow(3, &TAB_HOME, "หน้าหลัก", false, "นาฬิกา · แอป · เกม", RGB(174, 183, 245));
   panelHeader("เมนู", false);
+  scrollBar(listMax(4, ROW_H));
 }
 static void drawCats() {
   rect(4, 11, 360, 426, NAVY, 240);
@@ -533,7 +537,7 @@ static void drawCats() {
     bigRow(i, CATS[i].ic, on ? "ตื่น" : CATS[i].n, on);
   }
   panelHeader("เลี้ยง", true);
-  char b[24]; snprintf(b, sizeof b, "⭐%d", (int)P.stars); textR(F26, b, 352, 52, GOLD);
+  char b[72]; snprintf(b, sizeof b, "⭐%d", (int)P.stars); textR(F26, b, 352, 52, GOLD);
   scrollBar(listMax(5, ROW_H));
 }
 // items: 2 per row
@@ -552,7 +556,7 @@ static void drawItems() {
     if (careArm == i) rrectLine(x, y, IT_W, IT_H, 26, 3, GOLD);
     const Icon &ic = *EMOJI[c.items[i].emo];
     icon(ic, x + IT_W / 2 - ic.w / 2, y + 12, own ? 255 : 90);
-    const char *lab = c.items[i].n; char b[24];
+    const char *lab = c.items[i].n; char b[72];
     if (careCat == K_SLEEP && i == 0 && P.sleeping) lab = "ตื่น";
     if (!own) { snprintf(b, sizeof b, careArm == i ? "แลก?" : "⭐%d", c.items[i].stars); lab = b; }
     const Font &f = textW(F26, lab) > IT_W - 8 ? F20 : F26;
@@ -600,10 +604,475 @@ static void drawInfo() {
   panelHeader("ข้อมูล", true);
 }
 
+// ---------- Round 2: home screen + apps (todo, water, alarm, timer) + kids games
+// Persisted separately from the pet.
+#define TZS 25200   // Thailand UTC+7
+struct Alarm { uint8_t h, m, on, days; };   // days bit0=Sun..bit6=Sat
+struct Apps {
+  uint32_t magic, day;
+  uint8_t todo[8];
+  uint8_t water, goal, hist[7], allBonus;
+  Alarm al[3];
+  uint32_t lastFire[3];
+  uint32_t gamesPlayed, best[4];
+};
+#define APPS_MAGIC 0x41500002
+static Apps A;
+static uint32_t localSec() { return pt_now() + TZS; }
+static uint32_t localDay() { return localSec() / 86400; }
+static int weekday() { return (int)((localDay() + 4) % 7); }   // 1970-01-01 was Thursday
+static const char *WD[7] = {"อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์", "เสาร์"};
+static const char *WD1[7] = {"อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"};
+static const char *MON[12] = {"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."};
+static void civil(uint32_t days, int &y, int &m, int &d) {
+  int64_t z = days + 719468; int64_t era = (z >= 0 ? z : z - 146096) / 146097; unsigned doe = (unsigned)(z - era * 146097);
+  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; y = (int)yoe + (int)era * 400;
+  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100); unsigned mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1; m = mp < 10 ? mp + 3 : mp - 9; y += (m <= 2);
+}
+static bool appsDirty = false;
+static void appsNewDay() {
+  uint32_t d = localDay();
+  if (A.day == d) return;
+  // shift water history by the number of days passed
+  uint32_t gap = A.day ? d - A.day : 7;
+  for (uint32_t k = 0; k < gap && k < 7; k++) { for (int i = 0; i < 6; i++) A.hist[i] = A.hist[i + 1]; A.hist[6] = (k == 0) ? A.water : 0; }
+  A.day = d; A.water = 0; memset(A.todo, 0, sizeof(A.todo)); A.allBonus = 0; appsDirty = true;
+}
+static void appsInit() {
+  if (!pt_loadK("apps", &A, sizeof(A)) || A.magic != APPS_MAGIC) {
+    memset(&A, 0, sizeof(A)); A.magic = APPS_MAGIC; A.goal = 8;
+    A.al[0] = {7, 0, 0, 0x3E}; A.al[1] = {19, 30, 0, 0x7F}; A.al[2] = {12, 0, 0, 0x7F};
+  }
+  appsNewDay();
+}
+
+// ---- shared bits
+static void iconS(const Icon &ic, int x, int y, int size, uint8_t alpha = 255) {   // nearest scale into size x size
+  int mx = ic.w > ic.h ? ic.w : ic.h;
+  int w = ic.w * size / mx, h = ic.h * size / mx;
+  x += (size - w) / 2; y += (size - h) / 2;
+  for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+    int sx = i * mx / size, sy = j * mx / size;
+    uint8_t a = ic.a[sy * ic.w + sx];
+    if (a) px(x + i, y + j, ic.px[sy * ic.w + sx], alpha == 255 ? a : a * alpha / 255);
+  }
+}
+static int ringing = 0; static uint32_t ringUntil = 0, ringNext = 0; static char ringTitle[48]; static int ringFrom = 0;
+static bool wantWake = false;
+static void startRing(const char *t) {
+  strncpy(ringTitle, t, sizeof(ringTitle) - 1); ringing = 1; ringUntil = pt_ms() + 60000; ringNext = 0; ringFrom = scr; scr = SC_RING; wantWake = true;
+}
+static void ringTick() {
+  if (!ringing) return;
+  if (pt_ms() > ringUntil) { ringing = 0; scr = ringFrom == SC_RING ? SC_HOME : ringFrom; return; }
+  if (pt_ms() >= ringNext) { ringNext = pt_ms() + 1400; int nn[] = {784, 988, 784, 988}; for (int k = 0; k < 4; k++) pt_beep(nn[k], 160); }
+}
+static void alarmsCheck() {
+  uint32_t ls = localSec();
+  int h = (ls / 3600) % 24, m = (ls / 60) % 60, wd = weekday();
+  for (int i = 0; i < 3; i++) {
+    Alarm &a = A.al[i];
+    if (!a.on || !(a.days >> wd & 1) || a.h != h || a.m != m) continue;
+    if (ls - A.lastFire[i] < 120) continue;
+    A.lastFire[i] = ls; appsDirty = true;
+    char b[48]; snprintf(b, sizeof b, "%02d:%02d ตื่นได้แล้ว!", a.h, a.m); startRing(b);
+  }
+}
+// timer
+static int tmMode = 0;   // 0 countdown, 1 stopwatch
+static uint32_t tmTotal = 180, tmLeft = 180, tmStart = 0, swAcc = 0; static bool tmRun = false;
+static void timerTick() {
+  if (tmMode == 0 && tmRun) {
+    uint32_t el = (pt_ms() - tmStart) / 1000;
+    tmLeft = el >= tmTotal ? 0 : tmTotal - el;
+    if (tmLeft == 0) { tmRun = false; tmLeft = tmTotal; startRing("หมดเวลาแล้ว!"); }
+  }
+}
+// called every loop (also while the screen is off)
+static void ptBackground() {
+  appsNewDay(); alarmsCheck(); timerTick(); ringTick();
+  if (appsDirty && frameN % 60 == 0) { pt_saveK("apps", &A, sizeof(A)); appsDirty = false; }
+}
+
+// ---- home
+#define HOME_N 6
+static const char *HOME_L[HOME_N] = {"เลี้ยงสัตว์", "งานวันนี้", "ดื่มน้ำ", "นาฬิกาปลุก", "จับเวลา", "มินิเกม"};
+static const uint8_t HOME_E[HOME_N] = {0, 39, 40, 41, 42, 43};
+#define HT_W 166
+#define HT_H 112
+static void drawHome() {
+  rect(0, 0, SW, SH, 0);
+  // gradient band
+  for (int y = 11; y < 437; y++) rect(4, y, 360, 1, RGB(20 + (y < 200 ? (200 - y) / 12 : 0), 24, 66 + (y < 200 ? (200 - y) / 5 : 0)));
+  uint32_t ls = localSec();
+  char b[48];
+  snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
+  textC(F72, b, 184, 2 - (int)listScroll, 0xFFFF);
+  int y, m, d; civil(localDay(), y, m, d);
+  snprintf(b, sizeof b, "วัน%s %d %s", WD[weekday()], d, MON[m - 1]);
+  textC(F20, b, 184, 92 - (int)listScroll, RGB(174, 183, 245));
+  for (int i = 0; i < HOME_N; i++) {
+    int x = 14 + (i % 2) * 174, yy = 132 + (i / 2) * (HT_H + 10) - (int)listScroll;
+    if (yy > 437 || yy + HT_H < 11) continue;
+    rrect(x, yy, HT_W, HT_H, 26, 0xFFFF, 26);
+    if (i == 0) sprite(BEAR_S, SPR_W, SPR_H, x + HT_W / 2 - SPR_W / 2 + 10, yy + 2, false);
+    else iconS(*EMOJI[HOME_E[i]], x + HT_W / 2 - 30, yy + 8, 60);
+    textC(F26, HOME_L[i], x + HT_W / 2, yy + 72, 0xFFFF);
+    if (i == 1) { int n = 0; for (int k = 0; k < 6; k++) n += A.todo[k]; if (n < 6) { snprintf(b, sizeof b, "%d", 6 - n); disc(x + HT_W - 22, yy + 20, 15, RGB(255, 93, 122)); textC(F20, b, x + HT_W - 22, yy + 7, 0xFFFF); } }
+    if (i == 2) { snprintf(b, sizeof b, "%d/%d", A.water, A.goal); textR(F20, b, x + HT_W - 10, yy + 8, RGB(95, 211, 255)); }
+  }
+}
+static float homeMax() { float h = 132 + 3 * (HT_H + 10) - 437; return h > 0 ? h : 0; }
+
+// ---- todo (kids daily tasks; each gives a star, all done gives +2)
+#define TODO_N 6
+static const char *TODO_L[TODO_N] = {"แปรงฟันตอนเช้า", "กินข้าวเช้า", "อาบน้ำ", "เก็บของเล่น", "อ่านหนังสือ", "แปรงฟันก่อนนอน"};
+static const uint8_t TODO_E[TODO_N] = {19, 0, 17, 14, 38, 19};
+static void drawTodo() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  for (int i = 0; i < TODO_N; i++) {
+    int y = LIST_Y0 + i * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
+    bool done = A.todo[i];
+    rrect(14, y, 340, ROW_H, 26, done ? RGB(143, 224, 168) : 0xFFFF, done ? 255 : 28);
+    iconS(*EMOJI[TODO_E[i]], 28, y + 20, 64, done ? 150 : 255);
+    text(F26, TODO_L[i], 104, y + 34, done ? RGB(16, 48, 26) : 0xFFFF);
+    rrect(300, y + 30, 44, 44, 12, done ? RGB(47, 140, 80) : 0xFFFF, done ? 255 : 60);
+    if (done) { for (int t = -2; t <= 2; t++) { for (int k = 0; k < 9; k++) px(310 + k, y + 50 + k + t, 0xFFFF); for (int k = 0; k < 18; k++) px(319 + k, y + 59 - k + t, 0xFFFF); } }
+  }
+  panelHeader("งานวันนี้", true);
+  int n = 0; for (int k = 0; k < TODO_N; k++) n += A.todo[k];
+  char b[72]; snprintf(b, sizeof b, "%d/%d", n, TODO_N); textR(F26, b, 352, 52, RGB(143, 224, 168));
+  scrollBar(listMax(TODO_N, ROW_H));
+}
+static void tapTodo(int y) {
+  int r = rowAt(y);
+  if (r < 0 || r >= TODO_N) return;
+  if (A.todo[r]) { A.todo[r] = 0; appsDirty = true; return; }
+  A.todo[r] = 1; appsDirty = true; P.stars++; dirtyFlag = true;
+  pt_beep(1047, 80); pt_beep(1319, 80); pt_beep(1568, 140);
+  int n = 0; for (int k = 0; k < TODO_N; k++) n += A.todo[k];
+  if (n == TODO_N && !A.allBonus) { A.allBonus = 1; P.stars += 2; toast("ครบทุกงาน! +3 ⭐"); }
+  else toast("เก่งมาก! +1 ⭐");
+}
+
+// ---- water
+static void drawWater() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  panelHeader("ดื่มน้ำ", true);
+  // cup
+  int cx = 96, top = 92, h = 168, w = 120;
+  rrect(cx - w / 2 - 5, top - 5, w + 10, h + 10, 22, RGB(95, 211, 255));
+  rrect(cx - w / 2, top, w, h, 18, RGB(10, 30, 60));
+  int fh = h * (A.water > A.goal ? A.goal : A.water) / A.goal;
+  if (fh > 0) rrect(cx - w / 2, top + h - fh, w, fh, 18, RGB(60, 160, 230));
+  for (int k = 0; k < A.goal && fh > 6; k++) { int bx = cx - 40 + (k * 23) % 80, by = top + h - 10 - (k * 37 + frameN) % (fh > 12 ? fh - 6 : 6); disc(bx, by, 4, 0xFFFF, 90); }
+  char b[72]; snprintf(b, sizeof b, "%d", A.water);
+  textC(F72, b, 270, 92, 0xFFFF);
+  snprintf(b, sizeof b, "จาก %d แก้ว", A.goal); textC(F26, b, 270, 176, A.water >= A.goal ? RGB(143, 224, 168) : RGB(174, 183, 245));
+  if (A.water >= A.goal) textC(F20, "ครบแล้ว เก่งมาก!", 270, 212, RGB(143, 224, 168));
+  // buttons
+  rrect(14, 278, 250, 70, 24, RGB(95, 211, 255)); iconS(*EMOJI[40], 30, 285, 56); text(F32, "ดื่ม 1 แก้ว", 92, 290, RGB(10, 30, 60));
+  rrect(274, 278, 80, 70, 24, 0xFFFF, 40); textC(F32, "−", 314, 288, 0xFFFF);
+  // 7-day chart
+  for (int i = 0; i < 7; i++) {
+    int v = i == 6 ? A.water : A.hist[i + 1 > 6 ? 6 : i + 1];
+    if (i < 6) v = A.hist[i + 1];
+    int bh = 46 * (v > A.goal ? A.goal : v) / A.goal, x = 30 + i * 46;
+    rrect(x, 426 - 46, 26, 46, 6, 0xFFFF, 25);
+    if (bh > 3) rrect(x, 426 - bh, 26, bh, 6, v >= A.goal ? RGB(143, 224, 168) : RGB(58, 74, 154));
+    textC(F16, WD1[(weekday() + 1 + i) % 7], x + 13, 380 - 22, RGB(143, 152, 214));
+  }
+}
+static void tapWater(int x, int y) {
+  if (y >= 278 && y < 348) {
+    if (x < 264) { if (A.water < 20) A.water++; appsDirty = true; pt_beep(659, 60); pt_beep(988, 90); if (A.water == A.goal) { P.stars++; dirtyFlag = true; toast("ดื่มน้ำครบ! +1 ⭐"); } }
+    else if (A.water > 0) { A.water--; appsDirty = true; }
+  }
+}
+
+// ---- alarms
+static int alEdit = 0;
+static void drawAlarms() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  char b[40];
+  for (int i = 0; i < 3; i++) {
+    Alarm &a = A.al[i];
+    int y = LIST_Y0 + i * (ROW_H + ROW_GAP);
+    rrect(14, y, 340, ROW_H, 26, 0xFFFF, a.on ? 40 : 20);
+    snprintf(b, sizeof b, "%02d:%02d", a.h, a.m); text(F32, b, 32, y + 14, a.on ? 0xFFFF : RGB(143, 152, 214));
+    char d[64] = ""; if (a.days == 0x7F) strcpy(d, "ทุกวัน"); else if (a.days == 0x3E) strcpy(d, "จันทร์–ศุกร์"); else { for (int k = 0; k < 7; k++) if (a.days >> k & 1) { strcat(d, WD1[k]); strcat(d, " "); } }
+    text(F20, d, 34, y + 60, RGB(174, 183, 245));
+    // switch
+    int sx = 270, sy = y + 32;
+    rrect(sx, sy, 70, 40, 20, a.on ? GOLD : RGB(58, 65, 128));
+    disc(a.on ? sx + 50 : sx + 20, sy + 20, 15, 0xFFFF);
+  }
+  panelHeader("นาฬิกาปลุก", true);
+  textC(F16, "แตะเวลาเพื่อแก้ไข · แตะสวิตช์เพื่อเปิด/ปิด", 184, 422 - 8, RGB(143, 152, 214));
+}
+static void tapAlarms(int x, int y) {
+  int r = (y - LIST_Y0) / (ROW_H + ROW_GAP);
+  if (y < LIST_Y0 || r < 0 || r > 2) return;
+  if (x > 250) { A.al[r].on = !A.al[r].on; appsDirty = true; toast(A.al[r].on ? "เปิดปลุกแล้ว" : "ปิดปลุกแล้ว"); return; }
+  alEdit = r; scr = SC_ALEDIT;
+}
+static void drawAlEdit() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  panelHeader("ตั้งเวลาปลุก", true);
+  Alarm &a = A.al[alEdit];
+  char b[72];
+  // hour / minute with big +/- buttons
+  for (int k = 0; k < 2; k++) {
+    int cx = k == 0 ? 100 : 268;
+    rrect(cx - 70, 84, 140, 56, 18, 0xFFFF, 40); textC(F32, "+", cx, 92, 0xFFFF);
+    snprintf(b, sizeof b, "%02d", k == 0 ? a.h : a.m); textC(F72, b, cx, 140, 0xFFFF);
+    rrect(cx - 70, 232, 140, 56, 18, 0xFFFF, 40); textC(F32, "−", cx, 240, 0xFFFF);
+  }
+  textC(F72, ":", 184, 136, 0xFFFF);
+  for (int d = 0; d < 7; d++) {
+    int x = 14 + d * 49; bool on = a.days >> d & 1;
+    rrect(x, 304, 44, 50, 14, on ? GOLD : 0xFFFF, on ? 255 : 30);
+    textC(F20, WD1[d], x + 22, 314, on ? RGB(42, 30, 0) : 0xFFFF);
+  }
+  rrect(14, 366, 340, 62, 22, PINK); textC(F26, a.on ? "บันทึก" : "บันทึกและเปิดปลุก", 184, 380, RGB(42, 16, 32));
+}
+static void tapAlEdit(int x, int y) {
+  Alarm &a = A.al[alEdit];
+  int k = x < 184 ? 0 : 1;
+  if (y >= 84 && y < 140) { if (k == 0) a.h = (a.h + 1) % 24; else a.m = (a.m + 5) % 60; }
+  else if (y >= 232 && y < 288) { if (k == 0) a.h = (a.h + 23) % 24; else a.m = (a.m + 55) % 60; }
+  else if (y >= 304 && y < 354) { int d = (x - 14) / 49; if (d >= 0 && d < 7) { a.days ^= 1 << d; if (!a.days) a.days = 1 << d; } }
+  else if (y >= 366) { a.on = 1; appsDirty = true; char b[48]; snprintf(b, sizeof b, "ปลุก %02d:%02d แล้ว", a.h, a.m); toast(b); scr = SC_ALARM; return; }
+  appsDirty = true;
+}
+
+// ---- timer
+static const int PRESET[4] = {60, 180, 300, 600};
+static void drawTimer() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  panelHeader("จับเวลา", true);
+  // mode switch
+  rrect(14, 82, 340, 52, 18, 0, 90);
+  rrect(tmMode == 0 ? 18 : 186, 86, 164, 44, 14, GOLD);
+  textC(F20, "นับถอยหลัง", 100, 94, tmMode == 0 ? RGB(42, 30, 0) : 0xFFFF);
+  textC(F20, "จับเวลา", 268, 94, tmMode == 1 ? RGB(42, 30, 0) : 0xFFFF);
+  char b[72];
+  uint32_t s = tmMode == 0 ? tmLeft : (swAcc + (tmRun ? pt_ms() - tmStart : 0)) / 1000;
+  snprintf(b, sizeof b, "%02d:%02d", (int)(s / 60), (int)(s % 60));
+  textC(F72, b, 184, 146, 0xFFFF);
+  if (tmMode == 0) {
+    for (int i = 0; i < 4; i++) {
+      int x = 14 + i * 86; bool on = tmTotal == (uint32_t)PRESET[i];
+      rrect(x, 246, 80, 52, 16, on ? GOLD : 0xFFFF, on ? 255 : 30);
+      snprintf(b, sizeof b, "%dนาที", PRESET[i] / 60); textC(F20, b, x + 40, 258, on ? RGB(42, 30, 0) : 0xFFFF);
+    }
+  }
+  rrect(14, 318, 200, 92, 28, tmRun ? RGB(255, 125, 99) : RGB(143, 224, 168));
+  textC(F32, tmRun ? "หยุด" : "เริ่ม", 114, 342, RGB(20, 30, 20));
+  rrect(224, 318, 130, 92, 28, 0xFFFF, 40); textC(F26, "รีเซ็ต", 289, 346, 0xFFFF);
+}
+static void tapTimer(int x, int y) {
+  if (y >= 82 && y < 134) { tmMode = x < 184 ? 0 : 1; tmRun = false; swAcc = 0; tmLeft = tmTotal; return; }
+  if (tmMode == 0 && y >= 246 && y < 298 && !tmRun) { int i = (x - 14) / 86; if (i >= 0 && i < 4) { tmTotal = tmLeft = PRESET[i]; } return; }
+  if (y >= 318 && y < 410) {
+    if (x < 214) {
+      if (tmRun) { if (tmMode == 0) { tmTotal = tmLeft; } else swAcc += pt_ms() - tmStart; tmRun = false; }
+      else { tmStart = pt_ms(); tmRun = true; if (tmMode == 0 && tmLeft == 0) tmLeft = tmTotal; }
+      pt_beep(880, 60);
+    } else { tmRun = false; swAcc = 0; tmTotal = tmLeft = tmTotal ? tmTotal : 180; if (tmMode == 0) { tmLeft = tmTotal; } }
+  }
+}
+
+// ---- ring
+static void drawRing() {
+  rect(4, 11, 360, 426, NAVY, 250);
+  int bob = (int)(sinf(frameN * .3f) * 8);
+  iconS(*EMOJI[41], 124, 70 + bob, 120);
+  textC(F26, ringTitle, 184, 214, 0xFFFF);
+  rrect(14, 280, 160, 120, 28, 0xFFFF, 40); textC(F26, "เลื่อน 5 นาที", 94, 326, 0xFFFF);
+  rrect(194, 280, 160, 120, 28, PINK); textC(F32, "ปิด", 274, 322, RGB(42, 16, 32));
+}
+static void tapRing(int x, int y) {
+  if (y < 280) return;
+  ringing = 0; scr = (ringFrom == SC_RING) ? SC_HOME : ringFrom;
+  if (x < 184) {   // snooze: one-shot alarm in 5 minutes using slot overrides is overkill; reuse timer
+    tmMode = 0; tmTotal = tmLeft = 300; tmStart = pt_ms(); tmRun = true; toast("อีก 5 นาทีปลุกใหม่");
+  }
+}
+
+// ---------- kids games (same four as the web version)
+enum { GM_COUNT, GM_BALLOON, GM_ODD, GM_ORDER };
+static const char *GNAME[4] = {"นับเลข", "ลูกโป่งสี", "ตัวไหนไม่เหมือน", "แตะตามลำดับ"};
+static const uint8_t GICON[4] = {3, 44, 45, 57};
+static const int GDUR[4] = {60, 45, 50, 60};
+struct GState {
+  int kind, score, ok, bad, sh, n, lv, next; uint32_t t0; bool over;
+  uint8_t em; int16_t pos[10][2]; int8_t ch[3];
+  int base, oddE, at;
+  struct B { float x, y, v; int c, w, s; bool pop; } bl[8]; int nbl, tc, hits;
+  struct O { int16_t x, y; int8_t v; bool pop; int8_t w; } ob[9]; int nob;
+};
+static GState G;
+static const uint8_t COUNT_E[8] = {3, 1, 35, 53, 44, 54, 55, 56};
+static const uint8_t ODD_E[8] = {45, 46, 47, 48, 49, 50, 51, 52};
+static const char *COLN[6] = {"แดง", "เหลือง", "เขียว", "ฟ้า", "ชมพู", "ม่วง"};
+static const uint16_t COLV[6] = {0xE249, 0xFEA8, 0x5E4B, 0x5D5C, 0xFC78, 0x9B5C};
+static void gCount() {
+  int mx = 4 + G.score / 2; if (mx > 10) mx = 10;
+  G.n = 1 + pt_rand(mx); G.em = COUNT_E[pt_rand(8)];
+  int slots[10]; for (int i = 0; i < 10; i++) slots[i] = i;
+  for (int i = 9; i > 0; i--) { int j = pt_rand(i + 1), t = slots[i]; slots[i] = slots[j]; slots[j] = t; }
+  for (int i = 0; i < G.n; i++) { G.pos[i][0] = 30 + (slots[i] % 5) * 45; G.pos[i][1] = 96 + (slots[i] / 5) * 52; }
+  G.ch[0] = G.n; int k = 1;
+  while (k < 3) { int c = 1 + pt_rand(10); bool dup = false; for (int q = 0; q < k; q++) if (G.ch[q] == c) dup = true; if (!dup && abs(c - G.n) <= 3) G.ch[k++] = c; }
+  for (int i = 2; i > 0; i--) { int j = pt_rand(i + 1), t = G.ch[i]; G.ch[i] = G.ch[j]; G.ch[j] = t; }
+  G.bad = -1; G.ok = 0;
+}
+static void gBalloonPick() { int c = pt_rand(6); if (c == G.tc) c = (c + 1) % 6; G.tc = c; }
+static void gOdd() { G.n = G.score < 3 ? 2 : G.score < 7 ? 3 : 4; int a = pt_rand(8), b = pt_rand(7); if (b >= a) b++; G.base = ODD_E[a]; G.oddE = ODD_E[b]; G.at = pt_rand(G.n * G.n); G.ok = 0; G.bad = -1; G.sh = 0; }
+static void gOrder() {
+  int n = G.lv > 9 ? 9 : G.lv; G.nob = 0;
+  for (int tries = 0; G.nob < n && tries < 400; tries++) {
+    int x = 30 + pt_rand(180), y = 92 + pt_rand(162); bool okp = true;
+    for (int i = 0; i < G.nob; i++) { int dx = G.ob[i].x - x, dy = G.ob[i].y - y; if (dx * dx + dy * dy < 54 * 54) okp = false; }
+    if (okp) { G.ob[G.nob] = {(int16_t)x, (int16_t)y, (int8_t)(G.nob + 1), false, 0}; G.nob++; }
+  }
+  G.next = 1; G.ok = 0;
+}
+static void gStart(int kind) {
+  memset(&G, 0, sizeof(G)); G.kind = kind; G.t0 = pt_ms(); G.lv = 3; G.tc = -1;
+  if (kind == GM_COUNT) gCount(); else if (kind == GM_BALLOON) gBalloonPick(); else if (kind == GM_ODD) gOdd(); else gOrder();
+  scr = SC_GAME;
+}
+static void okSnd() { pt_beep(1047, 80); pt_beep(1568, 120); }
+static void noSnd() { pt_beep(220, 150); }
+static void gBg(uint16_t a, uint16_t b, uint16_t band) { rect(4, 11, 360, 426, a); rect(4, DY(32), 360, 45, band); (void)b; }
+static void gEnd() {
+  G.over = true;
+  A.gamesPlayed++; if ((uint32_t)G.score > A.best[G.kind]) A.best[G.kind] = G.score; appsDirty = true;
+  if (G.score >= 5) { P.stars++; dirtyFlag = true; }
+}
+static void drawGame() {
+  int left = GDUR[G.kind] - (int)((pt_ms() - G.t0) / 1000); if (left < 0) left = 0;
+  if (!G.over && left == 0) gEnd();
+  char b[64];
+  if (G.kind == GM_COUNT) {
+    gBg(RGB(255, 233, 176), 0, RGB(255, 243, 207));
+    textC(F26, "มีกี่อัน? นับเลย!", 184, DY(47) - 16, RGB(122, 74, 16));
+    for (int i = 0; i < G.n; i++) { int bo = G.ok ? (int)(sinf((frameN + i) * .5f) * 4) : 0; iconS(*EMOJI[G.em], DX(G.pos[i][0]) - 28, DY(G.pos[i][1]) - 28 + bo, 56); }
+    for (int i = 0; i < 3; i++) {
+      int x = DX(14 + i * 76), y = DY(196);
+      uint16_t c = (G.ok && G.ch[i] == G.n) ? RGB(143, 224, 168) : G.bad == i ? RGB(255, 155, 155) : 0xFFFF;
+      rrect(x, y, 96, 93, 20, RGB(122, 74, 16)); rrect(x + 3, y + 3, 90, 87, 18, c);
+      snprintf(b, sizeof b, "%d", G.ch[i]); textC(F72, b, x + 48, y + 2, RGB(122, 74, 16));
+    }
+    if (G.ok && --G.ok == 0) gCount();
+  } else if (G.kind == GM_BALLOON) {
+    gBg(RGB(191, 231, 255), 0, RGB(232, 246, 255));
+    snprintf(b, sizeof b, "แตะลูกโป่งสี%s", COLN[G.tc]); textC(F26, b, 170, DY(47) - 16, RGB(29, 79, 122));
+    disc(DX(206) + 30, DY(46), 16, RGB(43, 28, 26)); disc(DX(206) + 30, DY(46), 14, COLV[G.tc]);
+    if (!G.over && G.nbl < 7 && pt_rand(100) < 6) {
+      int c = pt_rand(100) < 45 ? G.tc : pt_rand(6);
+      G.bl[G.nbl++] = {(float)(24 + pt_rand(192)), 300.0f, .9f + pt_rand(90) / 100.0f, c, 0, (int)pt_rand(100), false};
+    }
+    for (int i = 0; i < G.nbl;) {
+      auto &o = G.bl[i]; o.y -= o.v;
+      if (o.y < -40 || o.pop) { G.bl[i] = G.bl[--G.nbl]; continue; }
+      float x = o.x + sinf((frameN + o.s) * .06f) * 6 + (o.w > 0 ? sinf(o.w-- * 1.5f) * 4 : 0);
+      int X = DX(x), Y = DY(o.y);
+      for (int k = 0; k < 18; k++) px(X + (int)(sinf(k * .35f) * 3), Y + 30 + k * 2, RGB(90, 106, 122));
+      for (int j = -32; j <= 32; j++) { int hw = (int)(26 * sqrtf(1 - j * j / 1024.0f)); rect(X - hw, Y + j, hw * 2, 1, COLV[o.c]); }
+      disc(X - 9, Y - 12, 6, 0xFFFF, 140);
+      i++;
+    }
+  } else if (G.kind == GM_ODD) {
+    gBg(RGB(217, 242, 201), 0, RGB(238, 251, 230));
+    textC(F26, "ตัวไหนไม่เหมือนเพื่อน?", 184, DY(47) - 16, RGB(47, 107, 47));
+    int cs = 214 / G.n;
+    for (int i = 0; i < G.n * G.n; i++) {
+      int x = 13 + (i % G.n) * cs, y = 66 + (i / G.n) * cs, sh = (G.bad == i && G.sh > 0) ? (int)(sinf(G.sh * 2) * 3) : 0;
+      rrect(DX(x + 3 + sh), DY(y + 3), (cs - 6) * 3 / 2, (cs - 6) * 3 / 2, 14, (G.ok && i == G.at) ? RGB(255, 246, 168) : 0xFFFF);
+      iconS(*EMOJI[i == G.at ? G.oddE : G.base], DX(x + 8 + sh), DY(y + 8), (cs - 16) * 3 / 2);
+    }
+    if (G.sh > 0) G.sh--;
+    if (G.ok && --G.ok == 0) gOdd();
+  } else {
+    gBg(RGB(201, 230, 255), 0, RGB(230, 244, 255));
+    snprintf(b, sizeof b, "แตะตามลำดับ · ต่อไปเลข %d", G.next); textC(F26, b, 184, DY(47) - 16, RGB(29, 79, 122));
+    for (int i = 0; i < G.nob; i++) {
+      auto &o = G.ob[i]; if (o.pop) continue;
+      int bob = (int)(sinf((frameN + i * 9) * .08f) * 3), sh = o.w > 0 ? (int)(sinf(o.w-- * 1.6f) * 4) : 0;
+      int X = DX(o.x + sh), Y = DY(o.y + bob);
+      disc(X, Y, 36, RGB(127, 182, 232)); disc(X, Y, 33, RGB(233, 246, 255)); disc(X - 12, Y - 13, 7, 0xFFFF);
+      snprintf(b, sizeof b, "%d", o.v); textC(F32, b, X, Y - 22, RGB(29, 79, 122));
+    }
+    if (G.ok && --G.ok == 0) { G.lv++; gOrder(); }
+  }
+  // HUD
+  rrect(10, 16, 110, 40, 14, 0, 110); snprintf(b, sizeof b, "⭐ %d", G.score); text(F26, b, 22, 18, 0xFFFF);
+  rrect(146, 16, 76, 40, 14, 0, 110); snprintf(b, sizeof b, "%d", left); textC(F26, b, 184, 18, 0xFFFF);
+  rrect(298, 14, 58, 48, 16, 0, 110); textC(F32, "×", 327, 14, 0xFFFF);
+  if (G.over) {
+    rrect(28, 140, 312, 220, 26, NAVY, 245);
+    textC(F32, "จบเกม!", 184, 154, 0xFFFF);
+    snprintf(b, sizeof b, "ได้ %d คะแนน%s", G.score, G.score >= 5 ? " · +1 ⭐" : ""); textC(F26, b, 184, 200, GOLD);
+    rrect(44, 250, 136, 90, 24, PINK); textC(F26, "เล่นอีก", 112, 280, RGB(42, 16, 32));
+    rrect(188, 250, 136, 90, 24, 0xFFFF, 40); textC(F26, "เลือกเกม", 256, 280, 0xFFFF);
+  }
+}
+static void tapGame(int x, int y) {
+  if (y < 64 && x > 290) { scr = SC_GAMES; return; }
+  if (G.over) { if (y >= 250 && y < 340) { if (x < 184) gStart(G.kind); else scr = SC_GAMES; } return; }
+  float lx = (x - 4) / 1.5f, ly = (y - 11) / 1.5f;
+  if (G.kind == GM_COUNT) {
+    if (G.ok) return;
+    for (int i = 0; i < 3; i++) { float bx = 14 + i * 76; if (lx > bx && lx < bx + 64 && ly > 196 && ly < 258) { if (G.ch[i] == G.n) { G.score++; G.ok = 22; okSnd(); } else { G.bad = i; noSnd(); } } }
+  } else if (G.kind == GM_BALLOON) {
+    for (int i = 0; i < G.nbl; i++) {
+      auto &o = G.bl[i]; float bx = o.x + sinf((frameN + o.s) * .06f) * 6;
+      if (fabsf(lx - bx) < 22 && fabsf(ly - o.y) < 26) {
+        if (o.c == G.tc) { o.pop = true; G.score++; okSnd(); if (++G.hits % 5 == 0) gBalloonPick(); } else { o.w = 10; noSnd(); }
+        return;
+      }
+    }
+  } else if (G.kind == GM_ODD) {
+    if (G.ok) return;
+    int cs = 214 / G.n, cx = (int)(lx - 13) / cs, cy = (int)(ly - 66) / cs;
+    if (lx < 13 || ly < 66 || cx >= G.n || cy >= G.n) return;
+    int i = cy * G.n + cx;
+    if (i == G.at) { G.score++; G.ok = 18; okSnd(); } else { G.bad = i; G.sh = 10; noSnd(); }
+  } else {
+    if (G.ok) return;
+    for (int i = 0; i < G.nob; i++) {
+      auto &o = G.ob[i]; if (o.pop) continue;
+      float dx = lx - o.x, dy = ly - o.y; if (dx * dx + dy * dy > 26 * 26) continue;
+      if (o.v == G.next) { o.pop = true; G.next++; G.score++; pt_beep(523 + o.v * 80, 90); if (G.next > G.nob) { G.ok = 16; okSnd(); } } else { o.w = 10; noSnd(); }
+      return;
+    }
+  }
+}
+static void drawGames() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  char b[72];
+  for (int i = 0; i < 4; i++) {
+    int y = LIST_Y0 + i * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
+    rrect(14, y, 340, ROW_H, 26, 0xFFFF, 28);
+    iconS(*EMOJI[GICON[i]], 28, y + 20, 64);
+    text(F26, GNAME[i], 108, y + 18, 0xFFFF);
+    snprintf(b, sizeof b, "สูงสุด %d · %d วินาที", (int)A.best[i], GDUR[i]); text(F20, b, 110, y + 58, RGB(174, 183, 245));
+  }
+  panelHeader("มินิเกม", true);
+  scrollBar(listMax(4, ROW_H));
+}
+
 // ---------- frame
 static void ptFrame() {
   const Scene &s = SCENES[P.scene];
   if (frameN % 30 == 0) decay();
+  ptBackground();
   if (P.napUntil && pt_now() >= P.napUntil) { P.napUntil = 0; if (P.sleeping) { P.sleeping = 0; P.energy = clampf(P.energy + 15); toast("ตื่นจากงีบแล้ว!"); } }
   bool busy = P.sleeping || P.dead || eatT > 0 || bathT > 0;
   if (!busy) {
@@ -626,6 +1095,15 @@ static void ptFrame() {
     drawPet(); drawEffects(); drawOverlays(); drawHUD();
     if (P.dead) drawDead(); else { drawStrip(); drawFAB(); }
   } else if (scr == SC_MENU) drawMenu();
+  else if (scr == SC_HOME) drawHome();
+  else if (scr == SC_TODO) drawTodo();
+  else if (scr == SC_WATER) drawWater();
+  else if (scr == SC_ALARM) drawAlarms();
+  else if (scr == SC_ALEDIT) drawAlEdit();
+  else if (scr == SC_TIMER) drawTimer();
+  else if (scr == SC_GAMES) drawGames();
+  else if (scr == SC_GAME) drawGame();
+  else if (scr == SC_RING) drawRing();
   else if (scr == SC_CATS) drawCats();
   else if (scr == SC_ITEMS) drawItems();
   else if (scr == SC_SCENE) drawScenes();
@@ -643,6 +1121,10 @@ static float curMax() {
   if (scr == SC_ITEMS) return itemsMax();
   if (scr == SC_CATS) return listMax(5, ROW_H);
   if (scr == SC_SCENE) return listMax(NSCENE, ROW_H);
+  if (scr == SC_MENU) return listMax(4, ROW_H);
+  if (scr == SC_TODO) return listMax(TODO_N, ROW_H);
+  if (scr == SC_GAMES) return listMax(4, ROW_H);
+  if (scr == SC_HOME) return homeMax();
   return 0;
 }
 static void go(int s) { scr = s; listScroll = 0; careArm = -1; }
@@ -665,10 +1147,26 @@ static void ptTap(int x, int y) {
   if (scr == SC_MENU) {
     if (hitClose(x, y)) { go(SC_PET); return; }
     int r = rowAt(y);
-    if (r == 0) go(SC_CATS); else if (r == 1) go(SC_SCENE); else if (r == 2) go(SC_INFO);
+    if (r == 0) go(SC_CATS); else if (r == 1) go(SC_SCENE); else if (r == 2) go(SC_INFO); else if (r == 3) go(SC_HOME);
     return;
   }
-  if (hitBack(x, y)) { go(scr == SC_ITEMS ? SC_CATS : SC_MENU); return; }
+  if (scr == SC_RING) { tapRing(x, y); return; }
+  if (scr == SC_GAME) { tapGame(x, y); return; }
+  if (scr == SC_HOME) {
+    int yy = y + (int)listScroll - 132;
+    if (yy < 0 || yy % (HT_H + 10) >= HT_H) return;
+    int i = (yy / (HT_H + 10)) * 2 + ((x - 14) / 174);
+    if ((x - 14) % 174 >= HT_W || i < 0 || i >= HOME_N) return;
+    int to[HOME_N] = {SC_PET, SC_TODO, SC_WATER, SC_ALARM, SC_TIMER, SC_GAMES};
+    go(to[i]); return;
+  }
+  if (hitBack(x, y)) { go(scr == SC_ITEMS ? SC_CATS : scr == SC_ALEDIT ? SC_ALARM : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (scr == SC_TODO) { tapTodo(y); return; }
+  if (scr == SC_WATER) { tapWater(x, y); return; }
+  if (scr == SC_ALARM) { tapAlarms(x, y); return; }
+  if (scr == SC_ALEDIT) { tapAlEdit(x, y); return; }
+  if (scr == SC_TIMER) { tapTimer(x, y); return; }
+  if (scr == SC_GAMES) { int r = rowAt(y); if (r >= 0 && r < 4) gStart(r); return; }
   if (scr == SC_CATS) {
     int r = rowAt(y);
     if (r < 0 || r > 4) return;
@@ -696,7 +1194,7 @@ static void ptTouch(bool down, int x, int y) {
   static bool was = false;
   if (down && !was) { downX = x; downY = lastY = y; downAt = pt_ms(); dragging = false; holdFired = false; }
   if (down && was) {
-    if (curMax() > 0 && abs(y - downY) > 14 && downY > LIST_Y0) dragging = true;
+    if (curMax() > 0 && abs(y - downY) > 14 && (downY > LIST_Y0 || scr == SC_HOME)) dragging = true;
     if (dragging) { listScroll -= (y - lastY); if (listScroll < 0) listScroll = 0; if (listScroll > curMax()) listScroll = curMax(); }
     if (!holdFired && scr == SC_INFO && downY > 330 && downY < 430 && pt_ms() - downAt > 2000) {
       holdFired = true; newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("เริ่มเลี้ยงตัวใหม่แล้ว"); go(SC_PET);
@@ -713,5 +1211,6 @@ static void ptInit() {
   decay();
   placePet();
   makeThumbs();
+  appsInit();
   idleUntil = pt_ms() + 1000;
 }

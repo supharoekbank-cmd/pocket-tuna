@@ -1,4 +1,4 @@
-// Pocket Tuna firmware v2.0 (round 1: pet screen) — Waveshare ESP32-S3-Touch-AMOLED-1.8 V2
+// Pocket Tuna firmware v3.0 (pet + home + apps + games + sound) — Waveshare ESP32-S3-Touch-AMOLED-1.8 V2
 // Pet logic + UI live in pt_core.h (shared with the desktop simulator).
 #include <Arduino.h>
 #include <Wire.h>
@@ -8,6 +8,8 @@
 #include "Arduino_DriveBus_Library.h"
 #include <Adafruit_XCA9554.h>
 #include "SensorPCF85063.hpp"
+#include "ESP_I2S.h"
+#include "es8311.h"
 #include "pt_core.h"
 
 #define BRIGHT 200
@@ -46,8 +48,49 @@ int pt_hour() { return (localNow() / 3600) % 24; }
 int pt_min() { return (localNow() / 60) % 60; }
 uint32_t pt_rand(uint32_t n) { return n ? esp_random() % n : 0; }
 void pt_save(const void *p, int len) { prefs.putBytes("pet", p, len); }
+void pt_saveK(const char *k, const void *p, int len) { prefs.putBytes(k, p, len); }
+bool pt_loadK(const char *k, void *p, int len) { return prefs.getBytesLength(k) == (size_t)len && prefs.getBytes(k, p, len) == (size_t)len; }
 bool pt_load(void *p, int len) { return prefs.getBytesLength("pet") == (size_t)len && prefs.getBytes("pet", p, len) == (size_t)len; }
-void pt_beep(int, int) {}   // audio comes in a later round
+// ---- audio: ES8311 codec + I2S, tones played by a background task
+I2SClass i2s;
+struct Tone { uint16_t f, ms; };
+QueueHandle_t toneQ = nullptr;
+bool audioOK = false;
+void pt_beep(int f, int ms) { if (toneQ) { Tone t = {(uint16_t)f, (uint16_t)ms}; xQueueSend(toneQ, &t, 0); } }
+static void audioTask(void *) {
+  static int16_t buf[2 * 256];
+  Tone t;
+  for (;;) {
+    if (xQueueReceive(toneQ, &t, portMAX_DELAY) != pdTRUE) continue;
+    digitalWrite(PA, HIGH);
+    int total = 16000 * t.ms / 1000, n = 0; float ph = 0, inc = 2 * 3.14159f * t.f / 16000.0f;
+    while (n < total) {
+      int k = 0;
+      for (; k < 256 && n < total; k++, n++) {
+        float env = n < 160 ? n / 160.0f : (total - n < 320 ? (total - n) / 320.0f : 1);
+        int16_t v = (int16_t)(sinf(ph) * 9000 * env); ph += inc; if (ph > 6.2832f) ph -= 6.2832f;
+        buf[2 * k] = v; buf[2 * k + 1] = v;
+      }
+      i2s.write((uint8_t *)buf, k * 4);
+    }
+    // short gap of silence between tones
+    memset(buf, 0, sizeof(buf)); i2s.write((uint8_t *)buf, 64 * 4);
+  }
+}
+static void audioInit() {
+  pinMode(PA, OUTPUT); digitalWrite(PA, HIGH);
+  i2s.setPins(BCLKPIN, WSPIN, DIPIN, DOPIN, MCLKPIN);
+  if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return;
+  es8311_handle_t es = es8311_create(0, ES8311_ADDRRES_0);
+  if (!es) return;
+  es8311_clock_config_t clk = {false, false, true, 16000 * 256, 16000};
+  if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return;
+  es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
+  es8311_voice_volume_set(es, 70, NULL);
+  toneQ = xQueueCreate(32, sizeof(Tone));
+  xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 2, nullptr, 0);
+  audioOK = true;
+}
 
 static void setRtcFromBuild() {
   static const char *M = "JanFebMarAprMayJunJulAugSepOctNovDec";
@@ -98,6 +141,7 @@ void setup() {
     rtcBase = 1764300000u + TZ_OFFSET; rtcBaseMs = millis();
   }
   prefs.begin("tuna", false);
+  audioInit();
 
   gfx->begin();
   gfx->setBrightness(0);
@@ -134,7 +178,9 @@ void loop() {
     }
     lastTouch = millis();
   }
-  if (boot) { lastTouch = millis(); if (!screenOn || bright != BRIGHT) { screenOn = true; setBright(BRIGHT); } }
+  static bool bootWas = false;
+  if (boot) { lastTouch = millis(); if (!screenOn || bright != BRIGHT) { screenOn = true; setBright(BRIGHT); } else if (!bootWas && !ringing) go(SC_HOME); }
+  bootWas = boot;
   if (down || wasDown) ptTouch(down, x, y);
   wasDown = down;
 
@@ -146,9 +192,13 @@ void loop() {
   if (!screenOn) {   // keep the pet alive while the screen is off
     static uint32_t lastDecay = 0;
     if (t0 - lastDecay > 30000) { lastDecay = t0; decay(); }
+    ptBackground();
+    if (wantWake) { wantWake = false; screenOn = true; setBright(BRIGHT); lastTouch = millis(); return; }
     delay(60);
     return;
   }
+  if (wantWake) { wantWake = false; if (bright != BRIGHT) setBright(BRIGHT); lastTouch = millis(); }
+  if (ringing) lastTouch = millis();
   ptFrame();
   cv->flush();
   uint32_t el = millis() - t0;

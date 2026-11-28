@@ -14,6 +14,8 @@ int pt_min() { return 7; }
 uint32_t pt_rand(uint32_t n) { return n ? (uint32_t)rand() % n : 0; }
 void pt_save(const void *, int) {}
 bool pt_load(void *, int) { return false; }
+void pt_saveK(const char *, const void *, int) {}
+bool pt_loadK(const char *, void *, int) { return false; }
 void pt_beep(int, int) {}
 
 static void dump(const char *name) {
@@ -28,14 +30,17 @@ int main(int argc, char **argv) {
   srand(3);
   fb = (uint16_t *)calloc(SW * SH, 2);
   ptInit();
-  run(60); dump("f0_home.raw");
-  tap(310, 390); run(2); dump("f1_menu.raw");
-  tap(180, 140); run(2); dump("f2_cats.raw");
-  tap(180, 140); run(2); dump("f3_food.raw");
-  ptTouch(true, 180, 400); run(1); ptTouch(true, 180, 300); run(1); ptTouch(true, 180, 200); run(1); ptTouch(false, 180, 200); run(2); dump("f4_scrolled.raw");
-  listScroll = 0; tap(260, 150); run(25); dump("f5_eat.raw");
-  tap(310, 390); tap(180, 250); run(2); dump("f6_scene.raw");
-  tap(180, 250); run(30); tap(310, 390); tap(180, 360); run(2); dump("f7_info.raw");
-  tap(60, 40); tap(320, 40); run(40); simHour = 21; P.clean = 30; P.food = 15; run(5); dump("f8_night.raw");
+  run(10); dump("f0_home.raw");
+  tap(270, 200); tap(320, 150); tap(320, 270); run(80); dump("f1_todo.raw");
+  tap(60, 40); tap(90, 320); tap(120, 310); tap(120, 310); tap(120, 310); run(80); dump("f2_water.raw");
+  tap(60, 40); ptTouch(true, 200, 400); run(1); ptTouch(true, 200, 250); run(1); ptTouch(false, 200, 250); run(2); dump("f3_home_scrolled.raw");
+  tap(100, 330); tap(100, 270); tap(100, 360); run(40); dump("f4_timer.raw");
+  go(SC_GAMES); run(2); dump("f5_games.raw");
+  tap(180, 130); run(30); tap(60, 340); tap(184, 340); tap(300, 340); run(5); dump("f6_count.raw");
+  gStart(GM_BALLOON); run(150); dump("f7_balloon.raw");
+  gStart(GM_ODD); run(5); tap(DX(13+53), DY(66+53)); run(3); dump("f8_odd.raw");
+  gStart(GM_ORDER); run(5); tap(DX(G.ob[0].x), DY(G.ob[0].y)); run(3); dump("f9_order.raw");
+  simMs += 61000; run(3); dump("f10_gameover.raw");
+  startRing("07:00 ตื่นได้แล้ว!"); run(3); dump("f11_ring.raw");
   return 0;
 }
