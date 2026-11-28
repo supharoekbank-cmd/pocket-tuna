@@ -62,8 +62,9 @@ EMO = ['🍚', '🐟', '🥛', '🍎', '🍳', '🍗', '🍦', '🍣', '🎂',
        '🌙', '😴', '🎵', '🧣', '🛏️',
        '🔒', '⭐', '💩', '🫧']
 for i, e in enumerate(EMO):
-    icons.append(('EMO%d' % i, emoji(e, 34)))
-icons.append(('EMO_BIG_STAR', emoji('⭐', 22)))
+    icons.append(('EMO%d' % i, emoji(e, 56)))
+icons.append(('EMO_BIG_STAR', emoji('⭐', 24)))
+icons.append(('EMO_SMALL', emoji('🍚', 34)))
 CAT = {
     'food': '<path d="M5 11h14a7 7 0 0 1-14 0z"/><path d="M9 7c0-1.5 1.5-1.5 1.5-3M14 7c0-1.5 1.5-1.5 1.5-3"/>',
     'toy': '<circle cx="12" cy="12" r="8"/><path d="M4.5 9.5c5 2 10 2 15 0M4.5 14.5c5-2 10-2 15 0"/>',
@@ -72,7 +73,7 @@ CAT = {
     'sleep': '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
 }
 for k in ['food', 'toy', 'hyg', 'med', 'sleep']:
-    icons.append(('CAT_' + k.upper(), svg(CAT[k], 32)))
+    icons.append(('CAT_' + k.upper(), svg(CAT[k], 56, sw=2)))
 TAB = {
     'home': '<path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/>',
     'care': '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
@@ -82,15 +83,15 @@ TAB = {
     'menu': '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
 }
 for k in ['home', 'care', 'wear', 'scene', 'info', 'menu']:
-    icons.append(('TAB_' + k.upper(), svg(TAB[k], 40)))
-    icons.append(('TABP_' + k.upper(), svg(TAB[k], 40, '#ff9fbd')))
-icons.append(('FAB', svg(TAB['menu'], 36)))
+    icons.append(('TAB_' + k.upper(), svg(TAB[k], 56, sw=2)))
+icons.append(('FAB', svg(TAB['menu'], 46, sw=2.4)))
+icons.append(('TAB_GAME', svg('<rect x="3" y="8" width="18" height="10" rx="5"/><path d="M8 11v4M6 13h4"/><circle cx="16" cy="12" r=".8"/><circle cx="18" cy="14" r=".8"/>', 56, sw=2)))
 HUD = [('HUD_FOOD', '#ff9f43', '<path d="M1 5.5h10a5 5 0 0 1-10 0z"/><rect x="3" y="1" width="1.6" height="3.2" rx=".8"/><rect x="7.2" y="1" width="1.6" height="3.2" rx=".8"/>'),
        ('HUD_FUN', '#ff6b9a', '<path d="M6 11S1 7.6 1 4.3A2.6 2.6 0 0 1 6 3a2.6 2.6 0 0 1 5 1.3C11 7.6 6 11 6 11z"/>'),
        ('HUD_EN', '#ffd447', '<path d="M7.2 0 2 7h3.4l-1 5L10 5H6.6z"/>'),
        ('HUD_CLEAN', '#5fd3ff', '<path d="M6 .5C8 3.5 10 5.5 10 8a4 4 0 0 1-8 0c0-2.5 2-4.5 4-7.5z"/>')]
 for nm, col, p in HUD:
-    x = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="18" height="18"><g fill="%s">%s</g></svg>' % (col, p)
+    x = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="26" height="26"><g fill="%s">%s</g></svg>' % (col, p)
     icons.append((nm, Image.open(io.BytesIO(cairosvg.svg2png(bytestring=x.encode()))).convert('RGBA')))
 
 h = '#pragma once\n#include <Arduino.h>\nstruct Icon{uint16_t w,h;const uint16_t*px;const uint8_t*a;};\n'
@@ -143,7 +144,7 @@ def font(name, size):
 
 
 fh = '#pragma once\n#include <Arduino.h>\nstruct Glyph{uint16_t cp;int8_t x,y;uint8_t w,h,adv;uint32_t off;};\nstruct Font{const Glyph*g;const uint8_t*bits;uint16_t n;uint8_t size,asc;};\n'
-for nm, sz in (('F16', 16), ('F20', 20), ('F26', 26)):
+for nm, sz in (('F16', 16), ('F20', 20), ('F26', 26), ('F32', 32)):
     fh += font(nm, sz)
 open(OUT + 'fonts.h', 'w').write(fh)
 print('ok', len(icons), 'icons')
