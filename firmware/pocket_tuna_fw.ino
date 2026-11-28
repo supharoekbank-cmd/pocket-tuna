@@ -157,7 +157,7 @@ void setup() {
   if (bootMagic != 0x7A11) { bootMagic = 0x7A11; bootCount = 0; }
   bootCount++;
   rstName = reasonStr(esp_reset_reason());
-  Serial.printf("Pocket Tuna v1.2 boot %u reason %s\n", (unsigned)bootCount, rstName);
+  Serial.printf("Pocket Tuna v1.3 boot %u reason %s\n", (unsigned)bootCount, rstName);
   Wire.begin(IIC_SDA, IIC_SCL);
   if (expander.begin(0x20)) {
     expander.pinMode(0, OUTPUT); expander.pinMode(1, OUTPUT); expander.pinMode(2, OUTPUT);
@@ -247,11 +247,6 @@ void loop() {
     drawHeart((int)h.x, (int)h.y, 3, 0xF8B2);
     i++;
   }
-  // debug line in the bottom black margin
-  cv->setTextSize(1);
-  cv->setTextColor(0x8410);
-  cv->setCursor(8, SH - 9);
-  cv->printf("v1.2 boot %u %s tap %u", (unsigned)bootCount, rstName, (unsigned)taps);
   cv->flush();
   frameN++;
   uint32_t el = millis() - now;
