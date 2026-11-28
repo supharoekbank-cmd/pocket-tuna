@@ -60,7 +60,7 @@ static void petCloudTick() {
     JsonDocument r;
     if (!deserializeJson(r, *in) && (r["ok"] | false)) {
       JsonObject sv = r["save"];
-      cloudHave = true;
+      cloudHave = true; cloudHaveDbg = 1; cloudTsDbg = sv.isNull() ? 0 : (uint64_t)(sv["ts"] | 0.0);
       if (!sv.isNull() && strlen(sv["name"] | "")) {
         cloudPet.set(sv);
         uint64_t ts = sv["ts"] | 0.0;
@@ -82,7 +82,9 @@ static void petCloudTick() {
       PToCloud(s); P.cloudTs = (uint64_t)P.ts * 1000ULL;
       JsonDocument sum;
       sum["n"] = P.name; sum["sp"] = P.species; sum["born"] = (uint64_t)P.born * 1000ULL; sum["st"] = P.stage;
-      sum["h"] = ""; sum["s"] = ""; sum["a"] = ""; sum["mood"] = STN[petState()]; sum["bg"] = "rpg"; sum["form"] = "";
+      { int k = P.stage < 5 ? P.stage : 4; static const char *BGK[5] = {"rpg", "living", "bathp", "cozy", "cabin"};
+        sum["s"] = P.wear[k][0]; sum["a"] = P.wear[k][1]; sum["h"] = P.wear[k][2]; sum["form"] = P.form; sum["bg"] = BGK[P.scene < 5 ? P.scene : 0]; }
+      sum["mood"] = STN[petState()];
       sum["dead"] = (bool)P.dead; sum["died"] = P.dead ? (uint64_t)P.deadTs * 1000ULL : 0;
       sum["food"] = r10(P.food); sum["fun"] = r10(P.fun); sum["energy"] = r10(P.energy); sum["clean"] = r10(P.clean);
       String *o = new String("\"p_save\":"); serializeJson(cloudPet, *o); *o += ",\"p_summary\":"; serializeJson(sum, *o);

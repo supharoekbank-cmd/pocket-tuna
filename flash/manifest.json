@@ -1,13 +1,13 @@
 {
   "name": "Pocket Tuna",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "pocket-tuna-5.0.bin",
+          "path": "pocket-tuna-5.1.bin",
           "offset": 0
         }
       ]

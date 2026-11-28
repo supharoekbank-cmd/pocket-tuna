@@ -200,6 +200,7 @@ void loop() {
   if (rtcOK && t0 - lastSync > 60000) { lastSync = t0; rtcBase = readRtcLocal(); rtcBaseMs = millis(); }
 
   netPull();
+  strcpy(bcUi, "cloudTick");
   petCloudTick();
   if (ntpLocal) { uint32_t t = ntpLocal; ntpLocal = 0; rtcBase = t; rtcBaseMs = millis(); if (rtcOK) setRtcLocal(t); }
   int x = 0, y = 0;
@@ -236,6 +237,7 @@ void loop() {
   }
   if (wantWake) { wantWake = false; if (bright != BRIGHT) setBright(BRIGHT); lastTouch = millis(); }
   if (ringing) lastTouch = millis();
+  snprintf(bcUi, sizeof bcUi, "ui scr%d", (int)scr);
   ptFrame();
   cv->flush();
   uint32_t el = millis() - t0;

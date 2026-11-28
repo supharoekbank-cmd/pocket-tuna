@@ -766,8 +766,13 @@ struct NetView {
   int nth; WtMsg th[12];
   uint16_t wtUnread; uint32_t wtNewSeq; char wtNewName[33];
   uint8_t socBusy, wtSending; int32_t playId;
+  // diagnostics (shown in Settings -> tap the Wi-Fi box)
+  char dFn[20]; int16_t dCode; char dSync[40]; char dPrev[40]; uint8_t dReason; int8_t dRssi; char dIp[16];
+  uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
+#define FW_VER "5.1"
+
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND };
 void pt_netCmd(int cmd, const char *arg);
@@ -1225,7 +1230,29 @@ static void drawSched() {
 }
 
 // ---- settings / setup
+static bool showDiag = false;
+uint8_t cloudHaveDbg = 0; uint64_t cloudTsDbg = 0;
+static void drawDiag() {
+  rect(4, 11, 360, 426, NAVY, 250);
+  panelHeader("ตรวจระบบ", true);
+  static const char *RR[] = {"?", "เปิดเครื่อง", "ภายนอก", "สั่งรีสตาร์ท", "แครช(panic)", "watchdog", "watchdog", "watchdog", "หลับลึก", "ไฟตก", "SDIO", "USB", "JTAG"};
+  char b[96]; int y = 80, L = 30;
+  auto ln = [&](const char *s, uint16_t c) { text(F20, s, 22, y, c); y += L; };
+  snprintf(b, sizeof b, "เฟิร์มแวร์ %s  บูตครั้งที่ %u", FW_VER, (unsigned)NV.dBootN); ln(b, PINK);
+  snprintf(b, sizeof b, "รีบูตเพราะ: %s", RR[NV.dReason < 13 ? NV.dReason : 0]); ln(b, NV.dReason == 4 || (NV.dReason >= 5 && NV.dReason <= 7) ? RGB(255, 125, 99) : 0xFFFF);
+  snprintf(b, sizeof b, "ค้างที่: %s", NV.dPrev[0] ? NV.dPrev : "-"); ln(b, RGB(174, 183, 245));
+  snprintf(b, sizeof b, "Wi-Fi: %s", NV.wifi == 2 ? "ต่อแล้ว" : NV.wifi == 1 ? "กำลังต่อ" : NV.wifi == 3 ? "ต่อไม่ได้" : "ไม่ได้ตั้ง"); ln(b, 0xFFFF);
+  snprintf(b, sizeof b, "  %s  %d dBm", NV.dIp[0] ? NV.dIp : "-", NV.dRssi); ln(b, RGB(174, 183, 245));
+  snprintf(b, sizeof b, "บัญชี: %s (%s)", NV.user[0] ? NV.user : "-", NV.acct == 1 ? "ok" : NV.acct == 2 ? "ผิด" : "ไม่มี"); ln(b, 0xFFFF);
+  snprintf(b, sizeof b, "เรียกล่าสุด: %s = %d", NV.dFn[0] ? NV.dFn : "-", NV.dCode); ln(b, NV.dCode == 200 ? RGB(143, 224, 168) : RGB(255, 209, 102));
+  snprintf(b, sizeof b, "สำเร็จ %u  พลาด %u", NV.dOk, NV.dFail); ln(b, RGB(174, 183, 245));
+  snprintf(b, sizeof b, "ซิงก์: %s", NV.dSync[0] ? NV.dSync : "-"); ln(b, 0xFFFF);
+  snprintf(b, sizeof b, "สัตว์จากบัญชี: %s", cloudHaveDbg ? (cloudTsDbg ? "โหลดแล้ว" : "ได้แล้ว(ว่าง)") : "ยังไม่ได้"); ln(b, cloudHaveDbg ? RGB(143, 224, 168) : RGB(255, 209, 102));
+  snprintf(b, sizeof b, "RAM %uk ต่ำสุด %uk stk %u", (unsigned)(NV.dHeap / 1024), (unsigned)(NV.dHeapMin / 1024), (unsigned)NV.dStackMin); ln(b, RGB(174, 183, 245));
+  textC(F16, "แตะเพื่อกลับ", 184, 412, RGB(174, 183, 245));
+}
 static void drawSettings() {
+  if (showDiag) { drawDiag(); return; }
   rect(4, 11, 360, 426, NAVY, 240);
   panelHeader("ตั้งค่า", true);
   char b[96]; int y = 86;
@@ -1233,6 +1260,7 @@ static void drawSettings() {
   rrect(14, y, 340, 92, 22, 0xFFFF, 26);
   text(F20, "Wi-Fi", 30, y + 8, RGB(174, 183, 245));
   snprintf(b, sizeof b, "%s %s", NV.ssid[0] ? NV.ssid : "", ws); text(F26, b, 30, y + 42, NV.wifi == 2 ? RGB(143, 224, 168) : 0xFFFF);
+  textR(F16, "v" FW_VER " · แตะดูรายละเอียด", 340, y + 12, RGB(174, 183, 245));
   y += 102;
   rrect(14, y, 340, 92, 22, 0xFFFF, 26);
   text(F20, "บัญชี Pocket Tuna", 30, y + 8, RGB(174, 183, 245));
@@ -1247,6 +1275,8 @@ static void drawSettings() {
   rrect(188, y, 166, 60, 20, RGB(255, 125, 99), 60); textC(F20, "ออกจากบัญชี", 271, y + 16, RGB(255, 180, 164));
 }
 static void tapSettings(int x, int y) {
+  if (showDiag) { if (y > 80) showDiag = false; return; }
+  if (y >= 86 && y < 178) { showDiag = true; return; }
   if (y >= 292 && y < 356) { pt_netCmd(NC_PORTAL, 0); scr = SC_PORTAL; return; }
   if (y >= 366 && y < 426) {
     if (x < 184) { pt_netCmd(NC_SYNC, 0); toast("กำลังซิงก์…"); }

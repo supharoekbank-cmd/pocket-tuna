@@ -8,6 +8,11 @@
 #include <NetworkClientSecure.h>
 #include <ArduinoJson.h>
 #include "mbedtls/base64.h"
+#include "esp_system.h"
+#include "esp_heap_caps.h"
+// breadcrumbs that survive a crash/reboot (not cleared at reset)
+RTC_NOINIT_ATTR char bcNet[40]; RTC_NOINIT_ATTR char bcUi[40]; RTC_NOINIT_ATTR uint32_t bcMagic, bcBoots;
+static void crumb(const char *s) { strlcpy(bcNet, s, sizeof bcNet); }
 
 #define SB_URL "https://ltqbquaazmspeludhabx.supabase.co"
 #define SB_KEY "sb_publishable_plLi9gVBXrKLe-8TUZY-gw_8Dt-Nh-B"
@@ -51,16 +56,33 @@ static void localDate(char *o, int addDays = 0) {
   sprintf(o, "%04d-%02d-%02d", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday);
 }
 
+static void diagStat() {
+  NVs.dHeap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); NVs.dHeapMin = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  NVs.dStackMin = uxTaskGetStackHighWaterMark(nullptr);
+  if (WiFi.status() == WL_CONNECTED) { NVs.dRssi = WiFi.RSSI(); strlcpy(NVs.dIp, WiFi.localIP().toString().c_str(), sizeof NVs.dIp); } else NVs.dIp[0] = 0;
+}
 static int rpc(const char *fn, const String &body, String &out) {
-  NetworkClientSecure cli; cli.setInsecure();
-  HTTPClient http; http.setTimeout(12000);
-  if (!http.begin(cli, String(SB_URL) + "/rest/v1/rpc/" + fn)) return -1;
-  http.addHeader("apikey", SB_KEY); http.addHeader("Content-Type", "application/json");
-  int code = http.POST(body);
-  if (code > 0) out = http.getString();
-  http.end();
+  char cb[40]; snprintf(cb, sizeof cb, "rpc %s", fn); crumb(cb);
+  int code = -1;
+  {
+    NetworkClientSecure cli; cli.setInsecure(); cli.setHandshakeTimeout(15);
+    HTTPClient http; http.setTimeout(12000); http.setReuse(false);
+    if (http.begin(cli, String(SB_URL) + "/rest/v1/rpc/" + fn)) {
+      http.addHeader("apikey", SB_KEY); http.addHeader("Content-Type", "application/json");
+      code = http.POST(body);
+      if (code > 0) out = http.getString();
+      http.end();
+    }
+  }
+  snprintf(cb, sizeof cb, "หลัง %s", fn); crumb(cb);
+  xSemaphoreTake(nvMux, portMAX_DELAY);
+  strlcpy(NVs.dFn, fn + (strncmp(fn, "tama_", 5) ? 0 : 5), sizeof NVs.dFn); NVs.dCode = code;
+  if (code == 200) NVs.dOk++; else NVs.dFail++;
+  diagStat(); NVs.ver++;
+  xSemaphoreGive(nvMux);
   return code;
 }
+static void setSync(const char *m) { xSemaphoreTake(nvMux, portMAX_DELAY); strlcpy(NVs.dSync, m, sizeof NVs.dSync); NVs.ver++; xSemaphoreGive(nvMux); }
 static String jstr(const String &s) { JsonDocument d; d.set(s); String o; serializeJson(d, o); return o; }
 
 // ---- build the UI view from the apps JSON
@@ -120,17 +142,23 @@ static bool doSync() {
   String out, body = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + "}";
   int code = rpc("tama_apps_get", body, out);
   bool ok = false;
+  char sm[40]; snprintf(sm, sizeof sm, "apps %d", code); setSync(sm);
   if (code == 200) {
     JsonDocument r;
-    if (!deserializeJson(r, out) && (r["ok"] | false)) {
+    DeserializationError de = deserializeJson(r, out);
+    if (de) { snprintf(sm, sizeof sm, "อ่าน apps ไม่ได้ %s (%u)", de.c_str(), (unsigned)out.length()); setSync(sm); }
+    else if (!(r["ok"] | false)) { snprintf(sm, sizeof sm, "apps ปฏิเสธ: %s", (const char *)(r["err"] | "?")); setSync(sm); }
+    if (!de && (r["ok"] | false)) {
+      crumb("apps ok");
       if (r["apps"].is<JsonObject>()) appsDoc.set(r["apps"]); else appsDoc.to<JsonObject>();
       haveDoc = true; ok = true;
       if (applyOps()) {
         String sb = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + ",\"p_apps\":"; serializeJson(appsDoc, sb); sb += "}";
         String o2; rpc("tama_apps_save", sb, o2);
       }
-      buildView();
-      String po; if (rpc("tama_load", body, po) == 200) { xSemaphoreTake(nvMux, portMAX_DELAY); delete petIn; petIn = new String(po); xSemaphoreGive(nvMux); }
+      crumb("buildView"); buildView(); crumb("load");
+      String po; int lc = rpc("tama_load", body, po); snprintf(sm, sizeof sm, "apps ok · load %d (%u)", lc, (unsigned)po.length()); setSync(sm);
+      if (lc == 200) { xSemaphoreTake(nvMux, portMAX_DELAY); delete petIn; petIn = new String(po); xSemaphoreGive(nvMux); }
       xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 1; NVs.syncAt = time(nullptr); NVs.ver++; xSemaphoreGive(nvMux);
     } else if (!strcmp(r["err"] | "", "auth")) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 2; NVs.ver++; xSemaphoreGive(nvMux); }
   }
@@ -331,7 +359,20 @@ static void sendRec(const char *to) {
   loadThread(to);
 }
 
+static char bootPrev[40]; static int bootReason = 0; static bool diagSent = false;
+static void sendDiag() {
+  diagSent = true;
+  JsonDocument d; d["u"] = aUser; d["v"] = FW_VER; d["rr"] = bootReason; d["prev"] = bootPrev; d["ui"] = bcUi; d["boot"] = bcBoots;
+  d["heap"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); d["hmin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  d["ps"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM); d["stk"] = uxTaskGetStackHighWaterMark(nullptr); d["rssi"] = WiFi.RSSI();
+  d["tok"] = aTok.length() > 0; d["sync"] = NVs.dSync;
+  String b = "{\"p\":"; serializeJson(d, b); b += "}"; String o; rpc("tama_diag_log", b, o);
+}
 static void netTask(void *) {
+  bootReason = (int)esp_reset_reason();
+  if (bcMagic == 0x7A11u) { bcNet[39] = 0; bcUi[39] = 0; snprintf(bootPrev, sizeof bootPrev, "%s", bcNet); bcBoots++; } else { bootPrev[0] = 0; bcUi[0] = 0; bcBoots = 1; }
+  bcMagic = 0x7A11u; crumb("start");
+  NVs.dReason = bootReason; strlcpy(NVs.dPrev, bootPrev, sizeof NVs.dPrev); NVs.dBootN = bcBoots;
   np.begin("net", false);
   wSsid = np.getString("ws", ""); wPass = np.getString("wp", ""); aUser = np.getString("au", ""); aTok = np.getString("at", "");
   xSemaphoreTake(nvMux, portMAX_DELAY);
@@ -366,6 +407,7 @@ static void netTask(void *) {
     if (!conn && wSsid.length() && !web && millis() - lastTry > 30000) { lastTry = millis(); WiFi.disconnect(false); WiFi.begin(wSsid.c_str(), wPass.c_str()); }
     if (conn && !timeSet && time(nullptr) > 1700000000) { timeSet = true; ntpLocal = time(nullptr) + 7 * 3600; }
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
+    if (conn && !diagSent && millis() > 8000) sendDiag();
     if (conn && aTok.length() && (syncReq || millis() - lastSync > 300000)) { syncReq = false; lastSync = millis(); doSync(); }
     if (conn && aTok.length() && millis() - lastInbox > 15000) pollInbox();
     if (conn && aTok.length() && millis() - lastContacts > 120000) loadContacts();
@@ -375,11 +417,12 @@ static void netTask(void *) {
       String body = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + "," + *o + "}", r;
       rpc("tama_save", body, r); delete o;
     }
+    static uint32_t lastStat = 0; if (millis() - lastStat > 3000) { lastStat = millis(); xSemaphoreTake(nvMux, portMAX_DELAY); diagStat(); NVs.ver++; xSemaphoreGive(nvMux); crumb("idle"); }
     vTaskDelay(pdMS_TO_TICKS(web ? 5 : 50));
   }
 }
 static void netInit() {
   nvMux = xSemaphoreCreateMutex();
   netQ = xQueueCreate(16, sizeof(NetCmd));
-  xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(netTask, "net", 24576, nullptr, 1, nullptr, 0);
 }
