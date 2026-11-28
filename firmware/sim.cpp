@@ -18,6 +18,9 @@ void pt_saveK(const char *, const void *, int) {}
 bool pt_loadK(const char *, void *, int) { return false; }
 void pt_beep(int, int) {}
 void pt_netCmd(int c, const char *a) { (void)c; (void)a; }
+static bool simRec=false; void pt_rec(bool on) { simRec = on; }
+int pt_recLevel() { return 60; }
+uint32_t pt_recMs() { return 3200; }
 
 static void dump(const char *name) {
   FILE *f = fopen(name, "wb");
@@ -37,12 +40,19 @@ int main(int argc, char **argv) {
   NV.nev = 2; strcpy(NV.ev[0].id, "e1"); strcpy(NV.ev[0].t, "ไปหาหมอฟัน"); todayStr(NV.ev[0].d); strcpy(NV.ev[0].tm, "15:30");
   strcpy(NV.ev[1].id, "e2"); strcpy(NV.ev[1].t, "วันเกิดคุณยาย"); dayStr(localDay() + 1, NV.ev[1].d); NV.ev[1].tm[0] = 0;
   NV.waterCup = 350; NV.waterGoal = 2000; NV.waterToday = 700; NV.ver = 1;
-  strcpy(P.species, "cat"); strcpy(P.name, "ส้มโอ");
+  strcpy(P.species, "otter"); strcpy(P.name, "ถุงทอง"); P.stage = 3; strcpy(P.form, "grumpy");
+  strcpy(P.wear[3][0], "sx9"); strcpy(P.wear[3][1], "aa2"); strcpy(P.wear[3][2], "ha1");
+  NV.nfr = 3;
+  strcpy(NV.fr[0].k, "bank001"); strcpy(NV.fr[0].u, "แบงค์"); strcpy(NV.fr[0].n, "ถุงทอง"); strcpy(NV.fr[0].sp, "otter"); strcpy(NV.fr[0].mood, "happy"); strcpy(NV.fr[0].h, "ha1"); strcpy(NV.fr[0].s, "sx9"); NV.fr[0].likes = 4;
+  strcpy(NV.fr[1].k, "sumitthra"); strcpy(NV.fr[1].u, "ซูมิตรา"); strcpy(NV.fr[1].n, "Kratae"); strcpy(NV.fr[1].sp, "hamster"); strcpy(NV.fr[1].mood, "hungry"); NV.fr[1].likes = 2;
+  strcpy(NV.fr[2].k, "nena"); strcpy(NV.fr[2].u, "nena"); strcpy(NV.fr[2].n, "Dog"); strcpy(NV.fr[2].sp, "dog"); strcpy(NV.fr[2].mood, "sleep"); NV.fr[2].liked = 1; NV.fr[2].likes = 7;
+  NV.ncon = 2; strcpy(NV.con[0].u, "lisa"); strcpy(NV.con[0].name, "แม่ลิซ่า"); strcpy(NV.con[0].sp, "cat"); NV.con[0].st = 'a'; NV.con[0].unread = 2;
+  strcpy(NV.con[1].u, "pa"); strcpy(NV.con[1].name, "ยาย"); strcpy(NV.con[1].sp, "rabbit"); NV.con[1].st = 'b';
+  NV.wtUnread = 2; NV.ver = 2;
   run(10); dump("f0_home.raw");
-  go(SC_PET); run(40); dump("f1_pet_cat.raw");
-  run(60); dump("f2_pet_walk.raw");
-  P.food = 10; run(5); dump("f3_hungry.raw");
-  strcpy(P.species, "rabbit"); P.sleeping = 1; run(5); dump("f4_rabbit_sleep.raw");
-  go(SC_INFO); run(2); dump("f5_info.raw");
+  go(SC_FRIENDS); run(2); tap(300, 140 + 114); run(2); dump("f1_friends.raw");
+  go(SC_WALKIE); run(2); dump("f2_walkie.raw");
+  tap(180, 140); NV.nth = 3; NV.th[0] = {1, 0, 1, 3.2f}; NV.th[1] = {2, 1, 1, 5.0f}; NV.th[2] = {3, 0, 0, 2.1f}; run(2); dump("f3_thread.raw");
+  ptTouch(true, 180, 380); run(3); dump("f4_recording.raw"); ptTouch(false, 180, 380); run(2);
   return 0;
 }

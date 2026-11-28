@@ -34,18 +34,32 @@ for nm, f in (('BEAR_S', 'south.png'), ('BEAR_W', 'west.png')):
 a += 'const int SPR_W=80,SPR_H=69;\n'
 SPN = ['cat', 'dog', 'hamster', 'bird', 'chicken', 'otter', 'bear', 'tiger', 'monkey', 'rabbit']
 STN = ['happy', 'hungry', 'sleep', 'sick', 'sad', 'dirty', 'tired', 'angry', 'sulk', 'sorrow', 'cry', 'coax', 'dead']
-tbl = []
-for sp in SPN:
-    row = []
-    for st in STN:
-        if sp == 'bear':
-            row.append('0'); continue
-        im = Image.open(E + 'sprites/%s_%s.png' % (sp, st)).convert('RGBA')
-        nm = 'SP_%s_%s' % (sp.upper(), st.upper())
-        a += carr(nm, [KEY if p[3] < 128 else c565(*p[:3]) for p in im.getdata()])
-        row.append(nm)
-    tbl.append('{' + ','.join(row) + '}')
-a += 'const uint16_t* const SPRS[10][13]={' + ',\n'.join(tbl) + '};\nconst int WSP=80;\n'
+import json as _j
+IDS = list(_j.load(open(E + 'sprites3/ids.json')).keys())
+R3 = E + 'sprites3/'
+def rle(name, path):
+    im = Image.open(path).convert('RGBA'); w, h = im.size; px = im.load()
+    spans, pix = [], []
+    for y in range(h):
+        x = 0
+        while x < w:
+            if px[x, y][3] < 128: x += 1; continue
+            x0 = x
+            while x < w and px[x, y][3] >= 128 and x - x0 < 255: pix.append(c565(*px[x, y][:3])); x += 1
+            spans += [y, x0, x - x0]
+    out = carr(name + '_S', spans or [0], 'uint8_t', '%d', 60) + carr(name + '_P', pix or [0])
+    return out + 'const RImg %s={%d,%s_S,%s_P};\n' % (name, len(spans) // 3, name, name)
+a += 'struct RImg{uint16_t n;const uint8_t*sp;const uint16_t*px;};\n'
+tb, tw = [], []
+for si, sp in enumerate(SPN):
+    tb.append('{' + ','.join('&RB_%d_%d' % (si, k) for k in range(13)) + '}')
+    for k, st in enumerate(STN): a += rle('RB_%d_%d' % (si, k), R3 + 'b_%s_%s.png' % (sp, st))
+    tw.append('{' + ','.join('&RW_%d_%d' % (si, k) for k in range(len(IDS))) + '}')
+    for k, idn in enumerate(IDS): a += rle('RW_%d_%d' % (si, k), R3 + 'w_%s_%s.png' % (sp, idn))
+a += 'const RImg* const RBASE[10][13]={' + ',\n'.join(tb) + '};\n'
+a += '#define NWID %d\n' % len(IDS)
+a += 'const RImg* const RWEAR[10][NWID]={' + ',\n'.join(tw) + '};\n'
+a += 'const char* const WID[NWID]={' + ','.join('"%s"' % x for x in IDS) + '};\n'
 
 open(OUT + 'assets.h', 'w').write(a)
 
@@ -76,7 +90,7 @@ EMO = ['🍚', '🐟', '🥛', '🍎', '🍳', '🍗', '🍦', '🍣', '🎂',
        '💊', '🌡️', '🩹', '🍊', '🍯',
        '🌙', '😴', '🎵', '🧣', '🛏️',
        '🔒', '⭐', '💩', '🫧',
-       '📖', '✅', '💧', '⏰', '⏱️', '🎮', '🎈', '🐶', '🐱', '🐰', '🐼', '🐸', '🐵', '🐯', '🐷', '🍓', '🌸', '🍪', '🐣', '🏆', '📅', '🌞', '⚙️', '📝']
+       '📖', '✅', '💧', '⏰', '⏱️', '🎮', '🎈', '🐶', '🐱', '🐰', '🐼', '🐸', '🐵', '🐯', '🐷', '🍓', '🌸', '🍪', '🐣', '🏆', '📅', '🌞', '⚙️', '📝', '📻', '👫']
 for i, e in enumerate(EMO):
     icons.append(('EMO%d' % i, emoji(e, 72)))
 icons.append(('EMO_BIG_STAR', emoji('⭐', 24)))

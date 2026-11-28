@@ -204,10 +204,12 @@ struct Pet {
   uint32_t cntFeed, cntPlay, cntBath, cntMed;
   char name[40];
   char species[12];
+  char wear[5][3][6];   // per stage: s, a, h outfit ids (same as the web)
+  char form[10];
   uint64_t cloudTs;   // ms timestamp of the cloud save we last pushed or adopted
   uint8_t easy;
 };
-#define PET_MAGIC 0x50540003
+#define PET_MAGIC 0x50540004
 static const char *SPN[10] = {"cat", "dog", "hamster", "bird", "chicken", "otter", "bear", "tiger", "monkey", "rabbit"};
 static const char *SPTH[10] = {"แมว", "หมา", "แฮมสเตอร์", "นก", "ไก่", "นาก", "หมี", "เสือ", "ลิง", "กระต่าย"};
 static int spIdx(const char *s) { for (int i = 0; i < 10; i++) if (!strcmp(s, SPN[i])) return i; return 6; }
@@ -365,7 +367,7 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
@@ -411,6 +413,31 @@ static void drawHUD() {
   }
 }
 
+// compose species sprite + face + outfit into a 96x96 buffer, then draw it scaled for the stage
+static uint16_t comp[96 * 96]; static uint8_t compM[96 * 96];
+static void rdraw(const RImg &im) {
+  const uint8_t *sp = im.sp; const uint16_t *p = im.px;
+  for (int n = 0; n < im.n; n++, sp += 3) { int y = sp[0], x = sp[1], l = sp[2]; for (int k = 0; k < l; k++) { comp[y * 96 + x + k] = *p++; compM[y * 96 + x + k] = 1; } }
+}
+static int wearIdx(const char *id) { if (!id || !id[0]) return -1; for (int i = 0; i < NWID; i++) if (!strcmp(WID[i], id)) return i; return -1; }
+static void composePet(int si, int st) {
+  memset(compM, 0, sizeof(compM));
+  rdraw(*RBASE[si][st]);
+  int sg = P.stage > 4 ? 4 : P.stage;
+  for (int slot = 0; slot < 3; slot++) { int wi = wearIdx(P.wear[sg][slot]); if (wi >= 0) rdraw(*RWEAR[si][wi]); }
+}
+static void drawComposite(int cx, int bottom, int size, int wpct, bool flip, uint16_t tint, uint8_t ta) {
+  int w = size * wpct / 100, h = size, x0 = cx - w / 2, y0 = bottom - h;
+  for (int j = 0; j < h; j++) {
+    int yy = y0 + j; if ((unsigned)yy >= SH) continue; int sy = j * 96 / h;
+    for (int i = 0; i < w; i++) {
+      int sx = i * 96 / w; if (flip) sx = 95 - sx;
+      int k = sy * 96 + sx; if (!compM[k]) continue;
+      int xx = x0 + i; if ((unsigned)xx >= SW) continue;
+      fb[yy * SW + xx] = ta ? blend(comp[k], tint, ta) : comp[k];
+    }
+  }
+}
 static void drawPet() {
   int st = petState();
   int sx = DX(petX), sy = DY(petY) + (int)hop;
@@ -421,7 +448,20 @@ static void drawPet() {
   if (st == ST_SICK) { tint = RGB(120, 200, 90); ta = 70; }
   if (st == ST_DEAD) { tint = RGB(200, 200, 210); ta = 150; }
   int si = spIdx(P.species);
-  if (si != 6) { const uint16_t *im = SPRS[si][st]; if (st == ST_SICK || st == ST_DEAD) ta = 0; sprite(im, WSP, WSP, sx - WSP / 2, sy - WSP + 4 + bob, walking && dir > 0, tint, ta); }
+  if (si != 6) {
+    if (st == ST_SICK || st == ST_DEAD) ta = 0;
+    static const int KS[5] = {64, 80, 96, 96, 96};
+    int sg = P.stage > 4 ? 4 : P.stage, wpct = 100;
+    if (!ta) {
+      if (!strcmp(P.form, "grumpy")) { tint = RGB(90, 60, 140); ta = 56; }
+      else if (!strcmp(P.form, "star")) { tint = RGB(255, 220, 90); ta = 56; }
+      else if (!strcmp(P.form, "sporty")) { tint = RGB(255, 120, 60); ta = 30; }
+      else if (!strcmp(P.form, "chubby")) { tint = RGB(255, 190, 200); ta = 38; wpct = 115; }
+      if (sg == 4) { tint = RGB(200, 200, 210); ta = 76; }
+    }
+    composePet(si, st);
+    drawComposite(sx, sy + 6 + bob, KS[sg], wpct, walking && dir > 0, tint, ta);
+  }
   else if (walking && dir) sprite(BEAR_W, SPR_W, SPR_H, sx - SPR_W / 2, sy - SPR_H + bob, dir > 0, tint, ta);
   else sprite(BEAR_S, SPR_W, SPR_H, sx - SPR_W / 2, sy - SPR_H + bob, false, tint, ta);
   if (st == ST_SLEEP)
@@ -706,10 +746,43 @@ static void ptBackground() {
   if (appsDirty && frameN % 60 == 0) { pt_saveK("apps", &A, sizeof(A)); appsDirty = false; }
 }
 
+struct NetTodo { char id[20]; char t[72]; char tm[6]; char due[11]; uint8_t done; };
+struct NetEv { char id[20]; char t[72]; char d[11]; char tm[6]; };
+struct Friend { char k[17], u[33], n[41], sp[10], mood[8], h[6], s[6], a[6]; uint8_t dead, liked; uint16_t likes; };
+struct Contact { char u[17], name[33], sp[10]; uint8_t st; uint16_t unread; };
+struct WtMsg { int32_t id; uint8_t me, heard; float secs; };
+struct NetView {
+  uint8_t wifi;      // 0 off, 1 connecting, 2 connected, 3 failed
+  uint8_t acct;      // 0 none, 1 ok, 2 auth error
+  uint8_t portal;    // 1 = setup hotspot running
+  uint8_t syncing;
+  char ssid[33], user[33], apName[24], portalMsg[96];
+  uint32_t syncAt;   // unix seconds of last good sync
+  int ntodo; NetTodo todo[24];
+  int nev; NetEv ev[24];
+  int waterCup, waterGoal, waterToday;
+  int nfr; Friend fr[30];
+  int ncon; Contact con[12];
+  int nth; WtMsg th[12];
+  uint16_t wtUnread; uint32_t wtNewSeq; char wtNewName[33];
+  uint8_t socBusy, wtSending; int32_t playId;
+  uint32_t ver;      // bumped on every update
+};
+static NetView NV;
+enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND };
+void pt_netCmd(int cmd, const char *arg);
+
+static void todayStr(char *o) { int y, m, d; civil(localDay(), y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
+static void dayStr(uint32_t day, char *o) { int y, m, d; civil(day, y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
+static int todoVisible(int *idx) {   // family todos for today (open, or done today), overdue first
+  char td[12]; todayStr(td); int n = 0;
+  for (int i = 0; i < NV.ntodo && n < 24; i++) { NetTodo &t = NV.todo[i]; if (t.due[0] && strcmp(t.due, td) > 0) continue; if (t.done && strcmp(t.due, td) != 0) continue; idx[n++] = i; }
+  return n;
+}
 // ---- home
-#define HOME_N 8
-static const char *HOME_L[HOME_N] = {"เลี้ยงสัตว์", "งานวันนี้", "ตารางนัด", "ดื่มน้ำ", "นาฬิกาปลุก", "จับเวลา", "มินิเกม", "ตั้งค่า"};
-static const uint8_t HOME_E[HOME_N] = {0, 39, 58, 40, 41, 42, 43, 60};
+#define HOME_N 10
+static const char *HOME_L[HOME_N] = {"เลี้ยงสัตว์", "วอ", "งานวันนี้", "ตารางนัด", "ดื่มน้ำ", "นาฬิกาปลุก", "จับเวลา", "มินิเกม", "เพื่อน", "ตั้งค่า"};
+static const uint8_t HOME_E[HOME_N] = {0, 62, 39, 58, 40, 41, 42, 43, 63, 60};
 #define HT_W 166
 #define HT_H 112
 static void drawHome() {
@@ -727,40 +800,16 @@ static void drawHome() {
     int x = 14 + (i % 2) * 174, yy = 132 + (i / 2) * (HT_H + 10) - (int)listScroll;
     if (yy > 437 || yy + HT_H < 11) continue;
     rrect(x, yy, HT_W, HT_H, 26, 0xFFFF, 26);
-    if (i == 0) { int si = spIdx(P.species); if (si != 6) sprite(SPRS[si][0], WSP, WSP, x + HT_W / 2 - WSP / 2, yy - 6, false); else sprite(BEAR_S, SPR_W, SPR_H, x + HT_W / 2 - SPR_W / 2 + 10, yy + 2, false); }
+    if (i == 0) { int si = spIdx(P.species); if (si != 6) { composePet(si, 0); drawComposite(x + HT_W / 2, yy + 74, 80, 100, false, 0, 0); } else sprite(BEAR_S, SPR_W, SPR_H, x + HT_W / 2 - SPR_W / 2 + 10, yy + 2, false); }
     else iconS(*EMOJI[HOME_E[i]], x + HT_W / 2 - 30, yy + 8, 60);
     textC(F26, HOME_L[i], x + HT_W / 2, yy + 72, 0xFFFF);
-    if (i == 1) { int n = 0; for (int k = 0; k < 6; k++) n += A.todo[k]; if (n < 6) { snprintf(b, sizeof b, "%d", 6 - n); disc(x + HT_W - 22, yy + 20, 15, RGB(255, 93, 122)); textC(F20, b, x + HT_W - 22, yy + 7, 0xFFFF); } }
-    if (i == 3) { snprintf(b, sizeof b, "%d/%d", A.water, A.goal); textR(F20, b, x + HT_W - 10, yy + 8, RGB(95, 211, 255)); }
+    if (i == 1 && NV.wtUnread) { snprintf(b, sizeof b, "%d", NV.wtUnread); disc(x + HT_W - 22, yy + 20, 15, RGB(255, 93, 122)); textC(F20, b, x + HT_W - 22, yy + 7, 0xFFFF); }
+    if (i == 2) { int n = 0; for (int k = 0; k < 6; k++) n += A.todo[k]; if (n < 6) { snprintf(b, sizeof b, "%d", 6 - n); disc(x + HT_W - 22, yy + 20, 15, RGB(255, 93, 122)); textC(F20, b, x + HT_W - 22, yy + 7, 0xFFFF); } }
+    if (i == 4) { snprintf(b, sizeof b, "%d/%d", A.water, A.goal); textR(F20, b, x + HT_W - 10, yy + 8, RGB(95, 211, 255)); }
   }
 }
-static float homeMax() { float h = 132 + 4 * (HT_H + 10) - 437; return h > 0 ? h : 0; }
+static float homeMax() { float h = 132 + 5 * (HT_H + 10) - 437; return h > 0 ? h : 0; }
 
-struct NetTodo { char id[20]; char t[72]; char tm[6]; char due[11]; uint8_t done; };
-struct NetEv { char id[20]; char t[72]; char d[11]; char tm[6]; };
-struct NetView {
-  uint8_t wifi;      // 0 off, 1 connecting, 2 connected, 3 failed
-  uint8_t acct;      // 0 none, 1 ok, 2 auth error
-  uint8_t portal;    // 1 = setup hotspot running
-  uint8_t syncing;
-  char ssid[33], user[33], apName[24], portalMsg[96];
-  uint32_t syncAt;   // unix seconds of last good sync
-  int ntodo; NetTodo todo[24];
-  int nev; NetEv ev[24];
-  int waterCup, waterGoal, waterToday;
-  uint32_t ver;      // bumped on every update
-};
-static NetView NV;
-enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER };
-void pt_netCmd(int cmd, const char *arg);
-
-static void todayStr(char *o) { int y, m, d; civil(localDay(), y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
-static void dayStr(uint32_t day, char *o) { int y, m, d; civil(day, y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
-static int todoVisible(int *idx) {   // family todos for today (open, or done today), overdue first
-  char td[12]; todayStr(td); int n = 0;
-  for (int i = 0; i < NV.ntodo && n < 24; i++) { NetTodo &t = NV.todo[i]; if (t.due[0] && strcmp(t.due, td) > 0) continue; if (t.done && strcmp(t.due, td) != 0) continue; idx[n++] = i; }
-  return n;
-}
 // ---- todo (kids daily tasks; each gives a star, all done gives +2)
 #define TODO_N 6
 static const char *TODO_L[TODO_N] = {"แปรงฟันตอนเช้า", "กินข้าวเช้า", "อาบน้ำ", "เก็บของเล่น", "อ่านหนังสือ", "แปรงฟันก่อนนอน"};
@@ -1123,9 +1172,11 @@ static void drawGames() {
 
 // ---------- Round 3: Wi-Fi + same account as the web (todo, schedule, water, time)
 static uint32_t netVerSeen = 0;
+static uint32_t wtSeqSeen = 0;
 static void netApply() {   // called when NV changes
   if (NV.ver == netVerSeen) return;
   netVerSeen = NV.ver;
+  if (NV.wtNewSeq != wtSeqSeen) { if (wtSeqSeen) { char b[80]; snprintf(b, sizeof b, "%s ส่งเสียงมา", NV.wtNewName); toast(b); pt_beep(784, 90); pt_beep(1175, 140); wantWake = true; } wtSeqSeen = NV.wtNewSeq; }
   if (NV.acct == 1 && NV.waterCup > 0) {
     A.goal = (NV.waterGoal + NV.waterCup - 1) / NV.waterCup; if (A.goal < 1) A.goal = 8;
     A.water = NV.waterToday / NV.waterCup;
@@ -1215,6 +1266,118 @@ static void drawPortal() {
   if (NV.portalMsg[0]) { rrect(14, y, 340, 60, 18, 0xFFFF, 30); textC(F20, NV.portalMsg, 184, y + 16, NV.acct == 1 ? RGB(143, 224, 168) : 0xFFFF); }
 }
 
+// ---------- Round 4: friends + walkie-talkie (same server data as the web)
+void pt_rec(bool on);          // start/stop microphone recording (device)
+int pt_recLevel();             // 0..100 mic level while recording
+uint32_t pt_recMs();           // recorded length in ms
+static const char *STKEY[13] = {"happy", "hungry", "sleep", "sick", "sad", "dirty", "tired", "angry", "sulk", "sorrow", "cry", "coax", "dead"};
+static int stFromKey(const char *k) { for (int i = 0; i < 13; i++) if (!strcmp(k, STKEY[i])) return i; return 0; }
+static void composeAny(int si, int st, const char *ws, const char *wa, const char *wh) {
+  memset(compM, 0, sizeof(compM));
+  rdraw(*RBASE[si][st]);
+  const char *w3[3] = {ws, wa, wh};
+  for (int k = 0; k < 3; k++) { int wi = wearIdx(w3[k]); if (wi >= 0) rdraw(*RWEAR[si][wi]); }
+}
+
+// ---- friends
+static void drawFriends() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  char b[96];
+  if (NV.acct != 1) { textC(F26, "ต้องเข้าบัญชีก่อน", 184, 170, 0xFFFF); textC(F20, "หน้าหลัก → ตั้งค่า", 184, 212, RGB(174, 183, 245)); }
+  else if (!NV.nfr) textC(F26, NV.socBusy ? "กำลังโหลด…" : "ยังไม่มีเพื่อน", 184, 190, 0xFFFF);
+  for (int i = 0; i < NV.nfr; i++) {
+    int y = LIST_Y0 + i * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
+    Friend &f = NV.fr[i]; bool me = !strcmp(f.k, NV.user);
+    rrect(14, y, 340, ROW_H, 26, me ? RGB(255, 159, 189) : 0xFFFF, me ? 60 : 28);
+    int si = spIdx(f.sp);
+    if (si == 6) sprite(BEAR_S, SPR_W, SPR_H, 20, y + 18, false);
+    else { composeAny(si, f.dead ? 12 : stFromKey(f.mood), f.s, f.a, f.h); drawComposite(60, y + ROW_H - 4, 86, 100, false, 0, f.dead ? 120 : 0); }
+    snprintf(b, sizeof b, "%s", f.n[0] ? f.n : "-"); text(F26, b, 112, y + 10, 0xFFFF);
+    snprintf(b, sizeof b, "ของ %s", f.u); text(F16, b, 114, y + 48, RGB(174, 183, 245));
+    snprintf(b, sizeof b, "%s", f.dead ? STMSG[12] : STMSG[stFromKey(f.mood)]); text(F16, b, 114, y + 72, RGB(255, 209, 102));
+    // like button
+    rrect(276, y + 22, 66, 60, 18, f.liked ? RGB(255, 107, 154) : 0xFFFF, f.liked ? 255 : 40);
+    static const char *H[6] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
+    for (int j = 0; j < 6; j++) for (int k = 0; k < 7; k++) if (H[j][k] == 'X') rect(288 + k * 3, y + 32 + j * 3, 3, 3, f.liked ? 0xFFFF : RGB(255, 107, 154));
+    snprintf(b, sizeof b, "%d", f.likes); text(F16, b, 314, y + 30, f.liked ? 0xFFFF : RGB(255, 159, 189));
+  }
+  panelHeader("เพื่อน", true);
+  scrollBar(listMax(NV.nfr, ROW_H));
+}
+static void tapFriends(int x, int y) {
+  int r = rowAt(y);
+  if (r < 0 || r >= NV.nfr) return;
+  Friend &f = NV.fr[r];
+  if (x > 270 && !strcmp(f.k, NV.user)) { toast("กดถูกใจตัวเองไม่ได้นะ"); return; }
+  if (x > 270 && !f.liked) { f.liked = 1; f.likes++; pt_netCmd(NC_LIKE, f.k); pt_beep(1047, 60); pt_beep(1568, 90); toast("ส่งหัวใจแล้ว!"); }
+}
+
+// ---- walkie-talkie
+static char wtWith[17], wtWithName[40];
+static bool recHeld = false;
+static void drawWalkie() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  char b[80];
+  if (NV.acct != 1) { textC(F26, "ต้องเข้าบัญชีก่อน", 184, 170, 0xFFFF); textC(F20, "หน้าหลัก → ตั้งค่า", 184, 212, RGB(174, 183, 245)); }
+  else if (!NV.ncon) { textC(F26, NV.socBusy ? "กำลังโหลด…" : "ยังไม่มีรายชื่อ", 184, 160, 0xFFFF); textC(F20, "เพิ่มรายชื่อในแอปวอบนมือถือ", 184, 204, RGB(174, 183, 245)); }
+  for (int i = 0; i < NV.ncon; i++) {
+    int y = LIST_Y0 + i * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
+    Contact &c = NV.con[i]; bool ok = c.st == 'a';
+    rrect(14, y, 340, ROW_H, 26, 0xFFFF, ok ? 30 : 14);
+    int si = spIdx(c.sp);
+    if (si == 6) sprite(BEAR_S, SPR_W, SPR_H, 20, y + 18, false); else { composeAny(si, 0, "", "", ""); drawComposite(60, y + ROW_H - 4, 86, 100, false, 0, ok ? 0 : 120); }
+    text(F26, c.name, 112, y + 18, ok ? 0xFFFF : RGB(143, 152, 214));
+    text(F16, ok ? "แตะเพื่อคุย" : c.st == 'b' ? "รออีกฝั่งตอบรับ" : "รอตอบรับในมือถือ", 114, y + 60, RGB(174, 183, 245));
+    if (c.unread) { snprintf(b, sizeof b, "%d", c.unread); disc(318, y + ROW_H / 2, 22, RGB(255, 93, 122)); textC(F26, b, 318, y + ROW_H / 2 - 18, 0xFFFF); }
+  }
+  panelHeader("วอ", true);
+  scrollBar(listMax(NV.ncon, ROW_H));
+}
+static void tapWalkie(int y) {
+  int r = rowAt(y);
+  if (r < 0 || r >= NV.ncon) return;
+  Contact &c = NV.con[r];
+  if (c.st != 'a') { toast("ยังไม่ได้เป็นรายชื่อกันทั้งสองฝั่ง"); return; }
+  strcpy(wtWith, c.u); strncpy(wtWithName, c.name, sizeof(wtWithName) - 1);
+  c.unread = 0; NV.nth = 0; pt_netCmd(NC_WT_THREAD, c.u);
+  scr = SC_WTCHAT; listScroll = 0;
+}
+#define REC_Y 340
+static void drawWtChat() {
+  rect(4, 11, 360, 426, NAVY, 240);
+  char b[120];
+  // messages: newest at the bottom, above the talk button
+  int n = NV.nth, y = REC_Y - 14;
+  for (int i = n - 1; i >= 0 && y > 80; i--) {
+    WtMsg &m = NV.th[i];
+    int w = 150, x = m.me ? 354 - w : 14; y -= 58;
+    bool playing = NV.playId == m.id;
+    rrect(x, y, w, 50, 18, m.me ? RGB(124, 224, 195) : 0xFFFF, playing ? 255 : (m.me ? 90 : 40));
+    // play triangle
+    for (int r = 0; r <= 18; r++) { int len = (r <= 9 ? r : 18 - r) * 14 / 10 + 1; rect(x + 16, y + 16 + r, len, 1, playing ? RGB(20, 40, 40) : 0xFFFF); }
+    snprintf(b, sizeof b, "%.0f วิ%s", m.secs, (!m.me && !m.heard) ? " ใหม่!" : ""); text(F20, b, x + 44, y + 10, playing ? RGB(20, 40, 40) : 0xFFFF);
+  }
+  if (!n) textC(F20, NV.socBusy ? "กำลังโหลด…" : "ยังไม่มีข้อความ", 184, 190, RGB(174, 183, 245));
+  // talk button
+  int lv = recHeld ? pt_recLevel() : 0;
+  if (recHeld) for (int r = 0; r < 3; r++) rrect(14 - lv / 10 - r * 3, REC_Y - lv / 10 - r * 3, 340 + lv / 5 + r * 6, 90 + lv / 5 + r * 6, 32, RGB(255, 93, 122), 40);
+  rrect(14, REC_Y, 340, 90, 32, recHeld ? RGB(255, 93, 122) : NV.wtSending ? RGB(90, 90, 120) : RGB(124, 224, 195));
+  if (recHeld) { snprintf(b, sizeof b, "พูดอยู่ %u วิ · ปล่อยเพื่อส่ง", (unsigned)(pt_recMs() / 1000)); textC(F20, b, 184, REC_Y + 30, 0xFFFF); }
+  else textC(F26, NV.wtSending ? "กำลังส่ง…" : "กดค้างแล้วพูด", 184, REC_Y + 26, RGB(20, 40, 40));
+  rect(4, 11, 360, 66, NAVY, 255);
+  rrect(12, 18, 110, 52, 16, 0xFFFF, 30); text(F26, "‹ กลับ", 26, 22, 0xFFFF);
+  textC(F32, wtWithName, 240, 20, PINK);
+}
+static void tapWtChat(int x, int y) {
+  int n = NV.nth, yy = REC_Y - 14;
+  for (int i = n - 1; i >= 0 && yy > 80; i--) {
+    WtMsg &m = NV.th[i]; int w = 150, bx = m.me ? 354 - w : 14; yy -= 58;
+    if (x >= bx && x < bx + w && y >= yy && y < yy + 50) { char a[16]; snprintf(a, sizeof a, "%ld", (long)m.id); m.heard = 1; pt_netCmd(NC_WT_PLAY, a); return; }
+  }
+}
+
 // ---------- frame
 static void ptFrame() {
   const Scene &s = SCENES[P.scene];
@@ -1254,6 +1417,9 @@ static void ptFrame() {
   else if (scr == SC_SCHED) drawSched();
   else if (scr == SC_SETTINGS) drawSettings();
   else if (scr == SC_PORTAL) drawPortal();
+  else if (scr == SC_FRIENDS) drawFriends();
+  else if (scr == SC_WALKIE) drawWalkie();
+  else if (scr == SC_WTCHAT) drawWtChat();
   else if (scr == SC_CATS) drawCats();
   else if (scr == SC_ITEMS) drawItems();
   else if (scr == SC_SCENE) drawScenes();
@@ -1274,6 +1440,8 @@ static float curMax() {
   if (scr == SC_MENU) return listMax(4, ROW_H);
   if (scr == SC_TODO) { int ix[24]; return listMax(TODO_N + todoVisible(ix), ROW_H); }
   if (scr == SC_SCHED) return schedMax();
+  if (scr == SC_FRIENDS) return listMax(NV.nfr, ROW_H);
+  if (scr == SC_WALKIE) return listMax(NV.ncon, ROW_H);
   if (scr == SC_GAMES) return listMax(4, ROW_H);
   if (scr == SC_HOME) return homeMax();
   return 0;
@@ -1308,13 +1476,18 @@ static void ptTap(int x, int y) {
     if (yy < 0 || yy % (HT_H + 10) >= HT_H) return;
     int i = (yy / (HT_H + 10)) * 2 + ((x - 14) / 174);
     if ((x - 14) % 174 >= HT_W || i < 0 || i >= HOME_N) return;
-    int to[HOME_N] = {SC_PET, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_GAMES, SC_SETTINGS};
+    int to[HOME_N] = {SC_PET, SC_WALKIE, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_GAMES, SC_FRIENDS, SC_SETTINGS};
     if (to[i] == SC_SCHED || to[i] == SC_TODO) pt_netCmd(NC_SYNC, 0);
+    if (to[i] == SC_FRIENDS) pt_netCmd(NC_FRIENDS, 0);
+    if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
     go(to[i]); return;
   }
-  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_ALEDIT ? SC_ALARM : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_ALEDIT ? SC_ALARM : scr == SC_WTCHAT ? SC_WALKIE : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
   if (scr == SC_SETTINGS) { tapSettings(x, y); return; }
   if (scr == SC_PORTAL || scr == SC_SCHED) return;
+  if (scr == SC_FRIENDS) { tapFriends(x, y); return; }
+  if (scr == SC_WALKIE) { tapWalkie(y); return; }
+  if (scr == SC_WTCHAT) { tapWtChat(x, y); return; }
   if (scr == SC_TODO) { tapTodo(y); return; }
   if (scr == SC_WATER) { tapWater(x, y); return; }
   if (scr == SC_ALARM) { tapAlarms(x, y); return; }
@@ -1346,6 +1519,11 @@ static void ptTap(int x, int y) {
 }
 static void ptTouch(bool down, int x, int y) {
   static bool was = false;
+  if (scr == SC_WTCHAT && NV.acct == 1 && !NV.wtSending) {
+    if (down && !was && y >= REC_Y) { recHeld = true; pt_rec(true); was = true; return; }
+    if (!down && recHeld) { recHeld = false; pt_rec(false); was = false; if (pt_recMs() >= 700) pt_netCmd(NC_WT_SEND, wtWith); else toast("กดค้างแล้วพูดนะ"); return; }
+    if (recHeld) return;
+  }
   if (down && !was) { downX = x; downY = lastY = y; downAt = pt_ms(); dragging = false; holdFired = false; }
   if (down && was) {
     if (curMax() > 0 && abs(y - downY) > 14 && (downY > LIST_Y0 || scr == SC_HOME)) dragging = true;

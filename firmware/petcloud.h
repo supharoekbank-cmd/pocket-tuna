@@ -28,6 +28,11 @@ static void cloudToP(JsonObject s) {
   for (int i = 0; i < 34; i++) if (it[ITEM_IDS[i]] | 0) P.inv |= (uint64_t)1 << i;
   P.cntFeed = s["cnt"]["feed"] | 0; P.cntPlay = s["cnt"]["play"] | 0; P.cntBath = s["cnt"]["bath"] | 0; P.cntMed = s["cnt"]["med"] | 0;
   P.easy = !strcmp(s["diff"] | "", "easy");
+  strlcpy(P.form, s["form"] | "", sizeof P.form);
+  static const char *SK[5] = {"baby", "child", "teen", "adult", "elder"};
+  static const char *SL[3] = {"s", "a", "h"};
+  memset(P.wear, 0, sizeof P.wear);
+  for (int k = 0; k < 5; k++) for (int l = 0; l < 3; l++) strlcpy(P.wear[k][l], s["wear"][SK[k]][SL[l]] | "", sizeof P.wear[k][l]);
   if (P.stage > 4) P.stage = 4;
 }
 static void PToCloud(JsonObject s) {

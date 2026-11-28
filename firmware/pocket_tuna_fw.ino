@@ -11,6 +11,8 @@
 #include "ESP_I2S.h"
 #include "es8311.h"
 #include "pt_core.h"
+void audioPlay(int16_t *pcm, uint32_t n);
+extern int16_t *recBuf; extern volatile uint32_t recLen; extern int16_t *volatile playBuf;
 #include "net.h"
 #include "petcloud.h"
 
@@ -53,17 +55,39 @@ void pt_save(const void *p, int len) { prefs.putBytes("pet", p, len); cloudDirty
 void pt_saveK(const char *k, const void *p, int len) { prefs.putBytes(k, p, len); }
 bool pt_loadK(const char *k, void *p, int len) { return prefs.getBytesLength(k) == (size_t)len && prefs.getBytes(k, p, len) == (size_t)len; }
 bool pt_load(void *p, int len) { return prefs.getBytesLength("pet") == (size_t)len && prefs.getBytes("pet", p, len) == (size_t)len; }
-// ---- audio: ES8311 codec + I2S, tones played by a background task
+// ---- audio: ES8311 codec + I2S. Background task plays tones / voice clips and records the mic.
 I2SClass i2s;
 struct Tone { uint16_t f, ms; };
 QueueHandle_t toneQ = nullptr;
 bool audioOK = false;
+#define REC_MAX (16000 * 20)
+int16_t *recBuf = nullptr; volatile uint32_t recLen = 0; volatile bool recOn = false; volatile int recLv = 0;
+int16_t *volatile playBuf = nullptr; volatile uint32_t playLen = 0;
 void pt_beep(int f, int ms) { if (toneQ) { Tone t = {(uint16_t)f, (uint16_t)ms}; xQueueSend(toneQ, &t, 0); } }
+void pt_rec(bool on) { if (!recBuf) return; if (on) { recLen = 0; recLv = 0; } recOn = on; }
+int pt_recLevel() { return recLv; }
+uint32_t pt_recMs() { return recLen / 16; }
+void audioPlay(int16_t *pcm, uint32_t n) { if (playBuf) return; playLen = n; playBuf = pcm; }   // takes ownership (freed after playing)
 static void audioTask(void *) {
   static int16_t buf[2 * 256];
   Tone t;
   for (;;) {
-    if (xQueueReceive(toneQ, &t, portMAX_DELAY) != pdTRUE) continue;
+    if (recOn) {
+      size_t got = i2s.readBytes((char *)buf, sizeof(buf));
+      int frames = got / 4, peak = 0;
+      for (int k = 0; k < frames && recLen < REC_MAX; k++) { int v = ((int)buf[2 * k] + (int)buf[2 * k + 1]) / 2; recBuf[recLen++] = (int16_t)v; if (abs(v) > peak) peak = abs(v); }
+      recLv = peak * 100 / 12000; if (recLv > 100) recLv = 100;
+      if (recLen >= REC_MAX) recOn = false;
+      continue;
+    }
+    if (playBuf) {
+      digitalWrite(PA, HIGH);
+      int16_t *p = playBuf; uint32_t n = playLen, i = 0;
+      while (i < n && !recOn) { int k = 0; for (; k < 256 && i < n; k++, i++) { buf[2 * k] = p[i]; buf[2 * k + 1] = p[i]; } i2s.write((uint8_t *)buf, k * 4); }
+      free(p); playBuf = nullptr;
+      continue;
+    }
+    if (xQueueReceive(toneQ, &t, pdMS_TO_TICKS(20)) != pdTRUE) continue;
     digitalWrite(PA, HIGH);
     int total = 16000 * t.ms / 1000, n = 0; float ph = 0, inc = 2 * 3.14159f * t.f / 16000.0f;
     while (n < total) {
@@ -75,7 +99,6 @@ static void audioTask(void *) {
       }
       i2s.write((uint8_t *)buf, k * 4);
     }
-    // short gap of silence between tones
     memset(buf, 0, sizeof(buf)); i2s.write((uint8_t *)buf, 64 * 4);
   }
 }
@@ -88,9 +111,12 @@ static void audioInit() {
   es8311_clock_config_t clk = {false, false, true, 16000 * 256, 16000};
   if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return;
   es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
-  es8311_voice_volume_set(es, 70, NULL);
+  es8311_voice_volume_set(es, 75, NULL);
+  es8311_microphone_config(es, false);
+  es8311_microphone_gain_set(es, ES8311_MIC_GAIN_24DB);
+  recBuf = (int16_t *)ps_malloc(REC_MAX * 2);
   toneQ = xQueueCreate(32, sizeof(Tone));
-  xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(audioTask, "audio", 6144, nullptr, 2, nullptr, 1);
   audioOK = true;
 }
 

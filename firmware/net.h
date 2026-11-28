@@ -7,6 +7,7 @@
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <ArduinoJson.h>
+#include "mbedtls/base64.h"
 
 #define SB_URL "https://ltqbquaazmspeludhabx.supabase.co"
 #define SB_KEY "sb_publishable_plLi9gVBXrKLe-8TUZY-gw_8Dt-Nh-B"
@@ -218,6 +219,118 @@ static void doPendingSave() {
   syncReq = true; portalStopAt = millis() + 25000;
 }
 
+
+// ---- friends + walkie
+static int32_t wtLastId = -1; static uint32_t lastInbox = 0, lastContacts = 0; static uint32_t playClearAt = 0;
+static String authBody() { return "\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok); }
+static void loadFriends() {
+  NVs.socBusy = 1; publish();
+  String out; int code = rpc("tama_friends", "{}", out);
+  if (code == 200) {
+    JsonDocument r;
+    if (!deserializeJson(r, out) && r.is<JsonArray>()) {
+      xSemaphoreTake(nvMux, portMAX_DELAY);
+      NVs.nfr = 0;
+      for (JsonObject x : r.as<JsonArray>()) {
+        JsonObject sm = x["s"]; if (sm.isNull() || !strlen(sm["n"] | "")) continue;
+        if (NVs.nfr >= 30) break;
+        Friend &f = NVs.fr[NVs.nfr++]; memset(&f, 0, sizeof f);
+        strlcpy(f.k, x["k"] | "", sizeof f.k); strlcpy(f.u, x["u"] | "", sizeof f.u); f.likes = x["l"] | 0;
+        strlcpy(f.n, sm["n"] | "", sizeof f.n); strlcpy(f.sp, sm["sp"] | "cat", sizeof f.sp); strlcpy(f.mood, sm["mood"] | "happy", sizeof f.mood);
+        strlcpy(f.h, sm["h"] | "", sizeof f.h); strlcpy(f.s, sm["s"] | "", sizeof f.s); strlcpy(f.a, sm["a"] | "", sizeof f.a); f.dead = sm["dead"] | false;
+      }
+      NVs.ver++; xSemaphoreGive(nvMux);
+    }
+  }
+  NVs.socBusy = 0; publish();
+}
+static void loadContacts() {
+  lastContacts = millis();
+  String out; if (rpc("tama_wt_contacts", "{" + authBody() + "}", out) != 200) return;
+  JsonDocument r; if (deserializeJson(r, out) || !(r["ok"] | false)) return;
+  xSemaphoreTake(nvMux, portMAX_DELAY);
+  NVs.ncon = 0; NVs.wtUnread = 0;
+  for (JsonObject c : r["list"].as<JsonArray>()) {
+    if (NVs.ncon >= 12) break;
+    Contact &o = NVs.con[NVs.ncon++]; memset(&o, 0, sizeof o);
+    strlcpy(o.u, c["u"] | "", sizeof o.u); strlcpy(o.name, c["name"] | (c["u"] | ""), sizeof o.name); strlcpy(o.sp, c["sp"] | "cat", sizeof o.sp);
+    o.st = (c["st"] | "c")[0]; o.unread = c["unread"] | 0; NVs.wtUnread += o.unread;
+  }
+  NVs.ver++; xSemaphoreGive(nvMux);
+}
+static void loadThread(const char *other) {
+  NVs.socBusy = 1; publish();
+  String out; int code = rpc("tama_wt_thread", "{" + authBody() + ",\"p_other\":" + jstr(other) + "}", out);
+  if (code == 200) {
+    JsonDocument r;
+    if (!deserializeJson(r, out) && (r["ok"] | false)) {
+      xSemaphoreTake(nvMux, portMAX_DELAY);
+      NVs.nth = 0;
+      for (JsonObject m : r["list"].as<JsonArray>()) { if (NVs.nth >= 12) break; WtMsg &w = NVs.th[NVs.nth++]; w.id = m["id"] | 0; w.me = m["me"] | false; w.heard = m["heard"] | false; w.secs = m["secs"] | 0.0; }
+      NVs.ver++; xSemaphoreGive(nvMux);
+    }
+  }
+  NVs.socBusy = 0; publish();
+}
+static void pollInbox() {
+  lastInbox = millis();
+  String out; if (rpc("tama_wt_inbox", "{" + authBody() + ",\"p_after\":" + String(wtLastId < 0 ? 0 : wtLastId) + "}", out) != 200) return;
+  JsonDocument r; if (deserializeJson(r, out) || !(r["ok"] | false)) return;
+  bool fresh = false; String name;
+  for (JsonObject m : r["list"].as<JsonArray>()) { int32_t id = m["id"] | 0; if (wtLastId >= 0 && id > wtLastId && !(m["heard"] | false)) { fresh = true; name = (const char *)(m["name"] | ""); } if (id > wtLastId) wtLastId = id; }
+  if (wtLastId < 0) wtLastId = 0;
+  if (fresh) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wtNewSeq++; strlcpy(NVs.wtNewName, name.c_str(), sizeof NVs.wtNewName); NVs.ver++; xSemaphoreGive(nvMux); loadContacts(); }
+}
+static void playMsg(int32_t id) {
+  NVs.playId = id; publish();
+  String out; if (rpc("tama_wt_get", "{" + authBody() + ",\"p_id\":" + String(id) + "}", out) != 200) { NVs.playId = 0; publish(); return; }
+  JsonDocument r; if (deserializeJson(r, out) || !(r["ok"] | false)) { NVs.playId = 0; publish(); return; }
+  const char *b64 = r["b64"] | ""; size_t bl = strlen(b64), n = 0;
+  uint8_t *raw = (uint8_t *)ps_malloc(bl * 3 / 4 + 8); if (!raw) return;
+  if (mbedtls_base64_decode(raw, bl * 3 / 4 + 8, &n, (const uint8_t *)b64, bl) != 0 || n < 44 || memcmp(raw, "RIFF", 4)) { free(raw); toast("เล่นเสียงนี้ไม่ได้"); NVs.playId = 0; publish(); return; }
+  // parse WAV chunks
+  int ch = 1, rate = 16000, bits = 16; size_t pos = 12, dpos = 0, dlen = 0;
+  while (pos + 8 <= n) { uint32_t cl = raw[pos + 4] | raw[pos + 5] << 8 | raw[pos + 6] << 16 | raw[pos + 7] << 24;
+    if (!memcmp(raw + pos, "fmt ", 4)) { ch = raw[pos + 10]; rate = raw[pos + 12] | raw[pos + 13] << 8 | raw[pos + 14] << 16; bits = raw[pos + 22]; }
+    else if (!memcmp(raw + pos, "data", 4)) { dpos = pos + 8; dlen = cl; break; }
+    pos += 8 + cl + (cl & 1); }
+  if (!dpos || bits != 16) { free(raw); NVs.playId = 0; publish(); return; }
+  if (dpos + dlen > n) dlen = n - dpos;
+  int16_t *src = (int16_t *)(raw + dpos); uint32_t frames = dlen / 2 / ch, outN = (uint64_t)frames * 16000 / rate;
+  int16_t *pcm = (int16_t *)ps_malloc(outN * 2 + 2);
+  for (uint32_t i = 0; i < outN; i++) { uint32_t f = (uint64_t)i * rate / 16000; int v = 0; for (int c = 0; c < ch; c++) v += src[f * ch + c]; pcm[i] = v / ch; }
+  free(raw);
+  while (playBuf) vTaskDelay(10);
+  audioPlay(pcm, outN);
+  playClearAt = millis() + outN / 16 + 300;
+}
+static void sendRec(const char *to) {
+  uint32_t n = recLen; if (n < 16000 * 7 / 10) return;
+  NVs.wtSending = 1; publish();
+  uint32_t dataBytes = n * 2; uint8_t *wav = (uint8_t *)ps_malloc(44 + dataBytes);
+  auto w32 = [&](int o, uint32_t v) { wav[o] = v; wav[o + 1] = v >> 8; wav[o + 2] = v >> 16; wav[o + 3] = v >> 24; };
+  memcpy(wav, "RIFF", 4); w32(4, 36 + dataBytes); memcpy(wav + 8, "WAVEfmt ", 8); w32(16, 16); wav[20] = 1; wav[21] = 0; wav[22] = 1; wav[23] = 0;
+  w32(24, 16000); w32(28, 32000); wav[32] = 2; wav[33] = 0; wav[34] = 16; wav[35] = 0; memcpy(wav + 36, "data", 4); w32(40, dataBytes);
+  memcpy(wav + 44, recBuf, dataBytes);
+  size_t blen = 0; mbedtls_base64_encode(nullptr, 0, &blen, wav, 44 + dataBytes);
+  char *b64 = (char *)ps_malloc(blen + 1); mbedtls_base64_encode((uint8_t *)b64, blen + 1, &blen, wav, 44 + dataBytes); b64[blen] = 0; free(wav);
+  String body; body.reserve(blen + 300);
+  body = "{" + authBody() + ",\"p_to\":" + jstr(to) + ",\"p_mime\":\"audio/wav\",\"p_secs\":" + String(n / 16000.0f, 1) + ",\"p_audio\":\"";
+  body += b64; body += "\"}"; free(b64);
+  String out; int code = rpc("tama_wt_send", body, out);
+  bool ok = code == 200 && (out.indexOf("\"ok\": true") >= 0 || out.indexOf("\"ok\":true") >= 0);
+  NVs.wtSending = 0; publish();
+  toast(ok ? "ส่งเสียงแล้ว" : "ส่งไม่สำเร็จ");
+  if (ok) {   // ask the server to send a push notification to the receiver's phone (same as the web)
+    NetworkClientSecure cli; cli.setInsecure(); HTTPClient http; http.setTimeout(8000);
+    if (http.begin(cli, String(SB_URL) + "/functions/v1/pet-push")) {
+      http.addHeader("apikey", SB_KEY); http.addHeader("Authorization", String("Bearer ") + SB_KEY); http.addHeader("Content-Type", "application/json");
+      http.POST("{\"kind\":\"wt\",\"user\":" + jstr(aUser) + ",\"token\":" + jstr(aTok) + ",\"to\":" + jstr(to) + "}"); http.end();
+    }
+  }
+  loadThread(to);
+}
+
 static void netTask(void *) {
   np.begin("net", false);
   wSsid = np.getString("ws", ""); wPass = np.getString("wp", ""); aUser = np.getString("au", ""); aTok = np.getString("at", "");
@@ -235,6 +348,12 @@ static void netTask(void *) {
       else if (c.cmd == NC_PORTAL_STOP) portalStop();
       else if (c.cmd == NC_SYNC) syncReq = true;
       else if (c.cmd == NC_LOGOUT) { aTok = ""; np.remove("at"); haveDoc = false; xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 0; NVs.ntodo = NVs.nev = 0; NVs.ver++; xSemaphoreGive(nvMux); }
+      else if (c.cmd == NC_FRIENDS) { if (WiFi.status() == WL_CONNECTED) loadFriends(); }
+      else if (c.cmd == NC_LIKE) { if (WiFi.status() == WL_CONNECTED && aTok.length()) { String o; rpc("tama_like", "{" + authBody() + ",\"p_to\":" + jstr(c.arg) + "}", o); } }
+      else if (c.cmd == NC_WT_CONTACTS) { if (WiFi.status() == WL_CONNECTED && aTok.length()) loadContacts(); }
+      else if (c.cmd == NC_WT_THREAD) { if (WiFi.status() == WL_CONNECTED && aTok.length()) loadThread(c.arg); }
+      else if (c.cmd == NC_WT_PLAY) { if (WiFi.status() == WL_CONNECTED && aTok.length()) playMsg(atol(c.arg)); }
+      else if (c.cmd == NC_WT_SEND) { if (WiFi.status() == WL_CONNECTED && aTok.length()) sendRec(c.arg); else toast("ยังไม่ได้ต่อเน็ต"); }
       else if ((c.cmd == NC_TODO || c.cmd == NC_WATER) && nOps < 16) { ops[nOps].cmd = c.cmd; strlcpy(ops[nOps].arg, c.arg, sizeof ops[nOps].arg); nOps++; syncReq = true; }
     }
     if (web) { dns->processNextRequest(); web->handleClient(); if (pendSave) doPendingSave(); if (portalStopAt && millis() > portalStopAt) { portalStopAt = 0; portalStop(); } }
@@ -248,6 +367,9 @@ static void netTask(void *) {
     if (conn && !timeSet && time(nullptr) > 1700000000) { timeSet = true; ntpLocal = time(nullptr) + 7 * 3600; }
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
     if (conn && aTok.length() && (syncReq || millis() - lastSync > 300000)) { syncReq = false; lastSync = millis(); doSync(); }
+    if (conn && aTok.length() && millis() - lastInbox > 15000) pollInbox();
+    if (conn && aTok.length() && millis() - lastContacts > 120000) loadContacts();
+    if (playClearAt && millis() > playClearAt) { playClearAt = 0; NVs.playId = 0; publish(); }
     if (conn && aTok.length() && petOut) {
       xSemaphoreTake(nvMux, portMAX_DELAY); String *o = petOut; petOut = nullptr; xSemaphoreGive(nvMux);
       String body = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + "," + *o + "}", r;
