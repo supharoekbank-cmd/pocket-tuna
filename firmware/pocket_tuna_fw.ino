@@ -25,9 +25,13 @@ Arduino_Canvas *cv = nullptr;
 uint16_t *fb = nullptr;
 
 std::shared_ptr<Arduino_IIC_DriveBus> IIC_Bus = std::make_shared<Arduino_HWIIC>(IIC_SDA, IIC_SCL, &Wire);
-void touchISR(void);
-std::unique_ptr<Arduino_IIC> TP(new Arduino_CST816x(IIC_Bus, CST816T_DEVICE_ADDRESS, DRIVEBUS_DEFAULT_VALUE, TP_INT, touchISR));
-void touchISR(void) { TP->IIC_Interrupt_Flag = true; }
+// polling only (no touch interrupt) — v1.1
+std::unique_ptr<Arduino_IIC> TP(new Arduino_CST816x(IIC_Bus, CST816T_DEVICE_ADDRESS, DRIVEBUS_DEFAULT_VALUE, DRIVEBUS_DEFAULT_VALUE, nullptr));
+#include "esp_system.h"
+RTC_NOINIT_ATTR uint32_t bootMagic, bootCount;
+const char *rstName = "?";
+uint32_t taps = 0;
+const char *reasonStr(esp_reset_reason_t r){switch(r){case ESP_RST_POWERON:return "POWERON";case ESP_RST_SW:return "SW";case ESP_RST_PANIC:return "PANIC";case ESP_RST_INT_WDT:return "INT_WDT";case ESP_RST_TASK_WDT:return "TASK_WDT";case ESP_RST_WDT:return "WDT";case ESP_RST_BROWNOUT:return "BROWNOUT";case ESP_RST_USB:return "USB";case ESP_RST_DEEPSLEEP:return "DSLEEP";default:return "OTHER";}}
 bool touchOK = false;
 
 // walkable floor (device px, pet feet)
@@ -131,6 +135,8 @@ bool readTouch(int &x, int &y) {
 }
 
 void onTap(int x, int y) {
+  taps++;
+  Serial.printf("tap %d,%d pet %.0f,%.0f\n", x, y, px, py);
   // tap on the bear?
   if (fabsf(x - px) < 48 && y > py - 80 && y < py + 10) {
     if (hop == 0) hopV = -7.5f;
@@ -148,6 +154,10 @@ void onTap(int x, int y) {
 
 void setup() {
   Serial.begin(115200);
+  if (bootMagic != 0x7A11) { bootMagic = 0x7A11; bootCount = 0; }
+  bootCount++;
+  rstName = reasonStr(esp_reset_reason());
+  Serial.printf("Pocket Tuna v1.1 boot %u reason %s\n", (unsigned)bootCount, rstName);
   Wire.begin(IIC_SDA, IIC_SCL);
   if (expander.begin(0x20)) {
     expander.pinMode(0, OUTPUT); expander.pinMode(1, OUTPUT); expander.pinMode(2, OUTPUT);
@@ -235,6 +245,11 @@ void loop() {
     drawHeart((int)h.x, (int)h.y, 3, 0xF8B2);
     i++;
   }
+  // debug line in the bottom black margin
+  cv->setTextSize(1);
+  cv->setTextColor(0x8410);
+  cv->setCursor(8, SH - 9);
+  cv->printf("v1.1 boot %u %s tap %u", (unsigned)bootCount, rstName, (unsigned)taps);
   cv->flush();
   frameN++;
   uint32_t el = millis() - now;
