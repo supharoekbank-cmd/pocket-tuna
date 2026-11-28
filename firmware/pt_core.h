@@ -442,7 +442,7 @@ static void drawEffects() {
       static const char *H[6] = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
       for (int j = 0; j < 6; j++) for (int k = 0; k < 7; k++) if (H[j][k] == 'X') rect(DX(f.x) + k * 4, DY(f.y) + j * 4, 4, 4, RGB(255, 107, 154), a);
     } else if (f.kind == 1) {
-      const Icon &ic = *EMOJI[f.emo]; icon(ic, DX(f.x) - ic.w / 2, DY(f.y) - 20, a);
+      const Icon &ic = *EMOJI[f.emo]; iconHalf(ic, DX(f.x) - ic.w / 4, DY(f.y) - 20, a);
     } else {
       int r = 6 + (i % 3); disc(DX(f.x), DY(f.y), r, RGB(207, 232, 245), a / 2); px(DX(f.x) - 2, DY(f.y) - 2, 0xFFFF, a);
     }
@@ -490,106 +490,114 @@ static void drawToast() {
   text(F26, toastMsg, x + 16, 100, RGB(35, 33, 28));
 }
 
-// ---- full-screen menus
-static void panelBG(const char *title, bool back) {
-  rect(4, 11, 360, 426, NAVY, 240);
-  if (back) { rrect(12, 18, 104, 50, 16, 0xFFFF, 30); text(F26, "‹ กลับ", 24, 22, 0xFFFF); }
-  else { rrect(300, 18, 56, 50, 16, 0xFFFF, 30); textC(F32, "×", 328, 18, 0xFFFF); }
-  textC(F32, title, back ? 236 : 184, 20, PINK);
+// ---- full-screen menus (v2.2: one big row per entry, items two per row)
+static void panelHeader(const char *title, bool back) {
+  rect(4, 11, 360, 66, NAVY, 255);
+  if (back) { rrect(12, 18, 110, 52, 16, 0xFFFF, 30); text(F26, "‹ กลับ", 26, 22, 0xFFFF); }
+  else { rrect(298, 18, 58, 52, 16, 0xFFFF, 30); textC(F32, "×", 327, 18, 0xFFFF); }
+  textC(F32, title, back ? 240 : 184, 20, PINK);
 }
-// 2x3 big tiles
-#define TILE_X(c) (14 + (c) * 174)
-#define TILE_Y(r) (80 + (r) * 120)
-#define TILE_W 166
-#define TILE_H 112
-static void tile(int i, const Icon *ic, const char *label, bool on, bool dim = false, const char *sub = 0) {
-  int x = TILE_X(i % 2), y = TILE_Y(i / 2);
-  rrect(x, y, TILE_W, TILE_H, 22, on ? PINK : 0xFFFF, on ? 255 : 26);
-  if (ic) icon(*ic, x + TILE_W / 2 - ic->w / 2, y + 8, dim ? 110 : 255);
-  textC(F26, label, x + TILE_W / 2, y + 68, on ? RGB(42, 16, 32) : (dim ? RGB(150, 155, 190) : 0xFFFF));
-  if (sub) textR(F16, sub, x + TILE_W - 12, y + 8, GOLD);
+#define LIST_Y0 84
+#define ROW_H 104
+#define ROW_GAP 10
+static float listMax(int rows, int rowH) { float h = rows * (rowH + ROW_GAP) - (437 - LIST_Y0); return h > 0 ? h : 0; }
+static void scrollBar(float mx) {
+  if (mx <= 0) return;
+  int th = 437 - LIST_Y0, bh = th * th / (th + (int)mx);
+  rrect(358, LIST_Y0 + (int)((th - bh) * listScroll / mx), 5, bh, 2, 0xFFFF, 100);
 }
-static int tileAt(int x, int y) {
-  for (int i = 0; i < 6; i++) { int tx = TILE_X(i % 2), ty = TILE_Y(i / 2); if (x >= tx && x < tx + TILE_W && y >= ty && y < ty + TILE_H) return i; }
-  return -1;
+// one wide row: icon on the left, big label
+static void bigRow(int i, const Icon *ic, const char *label, bool on, const char *sub = 0, uint16_t subCol = GOLD) {
+  int y = LIST_Y0 + i * (ROW_H + ROW_GAP) - (int)listScroll;
+  if (y > 437 || y + ROW_H < 70) return;
+  rrect(14, y, 340, ROW_H, 26, on ? PINK : 0xFFFF, on ? 255 : 28);
+  if (ic) icon(*ic, 34, y + ROW_H / 2 - ic->h / 2);
+  text(F32, label, 116, y + (sub ? 16 : 30), on ? RGB(42, 16, 32) : 0xFFFF);
+  if (sub) text(F20, sub, 118, y + 60, on ? RGB(42, 16, 32) : subCol);
 }
-static const char *MENU_N[6] = {"เลี้ยง", "ฉาก", "ข้อมูล", "แต่งตัว", "มินิเกม", "หน้าหลัก"};
+static int rowAt(int y) { if (y < LIST_Y0) return -1; int r = (y - LIST_Y0 + (int)listScroll); if (r % (ROW_H + ROW_GAP) >= ROW_H) return -1; return r / (ROW_H + ROW_GAP); }
+
+// main menu: only what works today
+static const int MENU_N = 3;
 static void drawMenu() {
-  panelBG("เมนู", false);
-  const Icon *ic[6] = {&TAB_CARE, &TAB_SCENE, &TAB_INFO, &TAB_WEAR, &TAB_GAME, &TAB_HOME};
-  for (int i = 0; i < 6; i++) tile(i, ic[i], MENU_N[i], false, i >= 3, i >= 3 ? "เร็ว ๆ นี้" : 0);
+  rect(4, 11, 360, 426, NAVY, 240);
+  bigRow(0, &TAB_CARE, "เลี้ยง", false, "อาหาร ของเล่น ยา นอน", RGB(174, 183, 245));
+  bigRow(1, &TAB_SCENE, "ฉาก", false, SCENES[P.scene].name, RGB(174, 183, 245));
+  bigRow(2, &TAB_INFO, "ข้อมูล", false, STMSG[petState()], RGB(174, 183, 245));
+  panelHeader("เมนู", false);
 }
 static void drawCats() {
-  panelBG("เลี้ยง", true);
-  for (int i = 0; i < 5; i++) tile(i, CATS[i].ic, (i == K_SLEEP && P.sleeping) ? "ตื่น" : CATS[i].n, i == K_SLEEP && P.sleeping);
-  char b[24]; snprintf(b, sizeof b, "⭐ %d", (int)P.stars);
-  int x = TILE_X(1), y = TILE_Y(2);
-  rrect(x, y, TILE_W, TILE_H, 22, GOLD, 40);
-  textC(F32, b, x + TILE_W / 2, y + 22, GOLD);
-  textC(F16, "ดาวภารกิจ", x + TILE_W / 2, y + 72, GOLD);
+  rect(4, 11, 360, 426, NAVY, 240);
+  for (int i = 0; i < 5; i++) {
+    bool on = i == K_SLEEP && P.sleeping;
+    bigRow(i, CATS[i].ic, on ? "ตื่น" : CATS[i].n, on);
+  }
+  panelHeader("เลี้ยง", true);
+  char b[24]; snprintf(b, sizeof b, "⭐%d", (int)P.stars); textR(F26, b, 352, 52, GOLD);
+  scrollBar(listMax(5, ROW_H));
 }
-// items: 3 columns
-#define IT_W 108
-#define IT_H 122
-#define IT_X(c) (14 + (c) * 116)
-#define IT_Y0 80
-static float itemsMax() { int rows = (CATS[careCat].count + 2) / 3; float h = rows * (IT_H + 8) - (437 - IT_Y0); return h > 0 ? h : 0; }
+// items: 2 per row
+#define IT_W 166
+#define IT_H 150
+#define IT_X(c) (14 + (c) * 174)
+static float itemsMax() { return listMax((CATS[careCat].count + 1) / 2, IT_H); }
 static void drawItems() {
   const Cat &c = CATS[careCat];
   rect(4, 11, 360, 426, NAVY, 240);
   for (int i = 0; i < c.count; i++) {
-    int x = IT_X(i % 3), y = IT_Y0 + (i / 3) * (IT_H + 8) - (int)listScroll;
-    if (y > 437 || y + IT_H < 72) continue;
+    int x = IT_X(i % 2), y = LIST_Y0 + (i / 2) * (IT_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + IT_H < 70) continue;
     bool own = owned(careCat, i);
-    rrect(x, y, IT_W, IT_H, 20, 0xFFFF, careArm == i ? 60 : 26);
-    if (careArm == i) rrectLine(x, y, IT_W, IT_H, 20, 3, GOLD);
+    rrect(x, y, IT_W, IT_H, 26, 0xFFFF, careArm == i ? 60 : 28);
+    if (careArm == i) rrectLine(x, y, IT_W, IT_H, 26, 3, GOLD);
     const Icon &ic = *EMOJI[c.items[i].emo];
-    icon(ic, x + IT_W / 2 - ic.w / 2, y + 10, own ? 255 : 90);
+    icon(ic, x + IT_W / 2 - ic.w / 2, y + 12, own ? 255 : 90);
     const char *lab = c.items[i].n; char b[24];
     if (careCat == K_SLEEP && i == 0 && P.sleeping) lab = "ตื่น";
     if (!own) { snprintf(b, sizeof b, careArm == i ? "แลก?" : "⭐%d", c.items[i].stars); lab = b; }
-    const Font &f = textW(F20, lab) > IT_W - 6 ? F16 : F20;
-    textC(f, lab, x + IT_W / 2, y + 78, own ? 0xFFFF : GOLD);
+    const Font &f = textW(F26, lab) > IT_W - 8 ? F20 : F26;
+    textC(f, lab, x + IT_W / 2, y + 100, own ? 0xFFFF : GOLD);
   }
-  // header drawn last so the list scrolls under it
-  rect(4, 11, 360, 64, NAVY, 255);
-  rrect(12, 18, 104, 50, 16, 0xFFFF, 30); text(F26, "‹ กลับ", 24, 22, 0xFFFF);
-  textC(F32, c.n, 236, 20, PINK);
-  if (itemsMax() > 0) { int th = 437 - IT_Y0, bh = th * th / (th + (int)itemsMax()); rrect(358, IT_Y0 + (int)((th - bh) * listScroll / itemsMax()), 4, bh, 2, 0xFFFF, 90); }
+  panelHeader(c.n, true);
+  scrollBar(itemsMax());
 }
 static void makeThumbs() {
   for (int s = 0; s < NSCENE; s++) {
-    if (!thumbs[s]) thumbs[s] = (uint16_t *)malloc(160 * 189 * 2);
+    if (!thumbs[s]) thumbs[s] = (uint16_t *)malloc(120 * 142 * 2);
     if (!thumbs[s]) continue;
-    for (int y = 0; y < 189; y++) for (int x = 0; x < 160; x++) thumbs[s][y * 160 + x] = SCENES[s].bg[(y * BG_H / 189) * BG_W + x * BG_W / 160];
+    for (int y = 0; y < 142; y++) for (int x = 0; x < 120; x++) thumbs[s][y * 120 + x] = SCENES[s].bg[(y * 3) * BG_W + x * 3];
   }
 }
 static void drawScenes() {
-  panelBG("ฉาก", true);
+  rect(4, 11, 360, 426, NAVY, 240);
   for (int s = 0; s < NSCENE; s++) {
-    int x = TILE_X(s % 2), y = TILE_Y(s / 2);
+    int y = LIST_Y0 + s * (ROW_H + ROW_GAP) - (int)listScroll;
+    if (y > 437 || y + ROW_H < 70) continue;
     bool on = P.scene == s;
-    rrect(x, y, TILE_W, TILE_H, 18, on ? PINK : 0xFFFF, on ? 255 : 26);
-    if (thumbs[s]) for (int j = 0; j < 70; j++) memcpy(fb + (y + 4 + j) * SW + x + 3, thumbs[s] + (j * 2 + 40) * 160, 160 * 2);
-    textC(F20, SCENES[s].name, x + TILE_W / 2, y + 78, on ? RGB(42, 16, 32) : 0xFFFF);
+    rrect(14, y, 340, ROW_H, 22, on ? PINK : 0xFFFF, on ? 255 : 28);
+    if (thumbs[s]) for (int j = 0; j < ROW_H - 12; j++) { int yy = y + 6 + j; if (yy >= 77 && yy < SH) memcpy(fb + yy * SW + 22, thumbs[s] + (j + 30) * 120, 120 * 2); }
+    text(F26, SCENES[s].name, 156, y + 34, on ? RGB(42, 16, 32) : 0xFFFF);
   }
+  panelHeader("ฉาก", true);
+  scrollBar(listMax(NSCENE, ROW_H));
 }
 static void drawInfo() {
-  panelBG("ข้อมูล", true);
-  char b[80]; int y = 84;
-  snprintf(b, sizeof b, "%s · %s", P.name, STAGES[P.stage].n); text(F26, b, 20, y, 0xFFFF); y += 40;
+  rect(4, 11, 360, 426, NAVY, 240);
+  char b[80]; int y = 86;
+  snprintf(b, sizeof b, "%s · %s", P.name, STAGES[P.stage].n); text(F32, b, 20, y, 0xFFFF); y += 46;
   float ad = ageDays();
-  snprintf(b, sizeof b, "อายุ %d วัน %d ชม. · %s", (int)ad, (int)((ad - (int)ad) * 24), STMSG[petState()]); text(F20, b, 20, y, RGB(174, 183, 245)); y += 40;
+  snprintf(b, sizeof b, "อายุ %d วัน %d ชม.", (int)ad, (int)((ad - (int)ad) * 24)); text(F26, b, 20, y, RGB(174, 183, 245)); y += 42;
   const char *lb[4] = {"อิ่ม", "สุข", "พลัง", "สะอาด"};
   float v[4] = {P.food, P.fun, P.energy, P.clean};
   uint16_t col[4] = {RGB(255, 159, 67), RGB(255, 107, 154), RGB(255, 212, 71), RGB(95, 211, 255)};
   for (int i = 0; i < 4; i++) {
     text(F26, lb[i], 20, y, 0xFFFF);
-    rrect(110, y + 10, 190, 16, 8, 0xFFFF, 40); rrect(110, y + 10, (int)(190 * v[i] / 100), 16, 8, col[i]);
-    snprintf(b, sizeof b, "%d", (int)v[i]); textR(F26, b, 352, y, 0xFFFF); y += 42;
+    rrect(116, y + 10, 180, 18, 9, 0xFFFF, 40); rrect(116, y + 10, (int)(180 * v[i] / 100), 18, 9, col[i]);
+    snprintf(b, sizeof b, "%d", (int)v[i]); textR(F26, b, 352, y, 0xFFFF); y += 44;
   }
-  snprintf(b, sizeof b, "ดาว ⭐%d · กิน %u · เล่น %u", (int)P.stars, (unsigned)P.cntFeed, (unsigned)P.cntPlay); text(F20, b, 20, y + 4, GOLD); y += 46;
-  rrect(20, y, 328, 54, 16, RGB(255, 125, 99), 55); textC(F20, "เริ่มตัวใหม่ (แตะค้าง 2 วิ)", 184, y + 12, RGB(255, 180, 164));
+  y += 4;
+  rrect(20, y, 328, 58, 18, RGB(255, 125, 99), 55); textC(F20, "เริ่มตัวใหม่ (แตะค้าง 2 วิ)", 184, y + 14, RGB(255, 180, 164));
+  panelHeader("ข้อมูล", true);
 }
 
 // ---------- frame
@@ -629,12 +637,19 @@ static void ptFrame() {
 
 // ---------- input
 static int downX, downY, lastY; static uint32_t downAt; static bool dragging = false, holdFired = false;
-static bool hitBack(int x, int y) { return y < 72 && x < 130; }
-static bool hitClose(int x, int y) { return y < 72 && x > 290; }
+static bool hitBack(int x, int y) { return y < 74 && x < 130; }
+static bool hitClose(int x, int y) { return y < 74 && x > 290; }
+static float curMax() {
+  if (scr == SC_ITEMS) return itemsMax();
+  if (scr == SC_CATS) return listMax(5, ROW_H);
+  if (scr == SC_SCENE) return listMax(NSCENE, ROW_H);
+  return 0;
+}
+static void go(int s) { scr = s; listScroll = 0; careArm = -1; }
 static void ptTap(int x, int y) {
   if (scr == SC_PET) {
     if (P.dead) { if (y >= 356 && y <= 410) { newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("ฟักไข่แล้ว!"); } return; }
-    if (x >= FAB_X - 8 && y >= FAB_Y - 8) { scr = SC_MENU; return; }
+    if (x >= FAB_X - 8 && y >= FAB_Y - 8) { go(SC_MENU); return; }
     float lx = (x - 4) / 1.5f, ly = (y - 11) / 1.5f;
     if (fabsf(lx - petX) < 32 && ly > petY - 54 && ly < petY + 8) {
       if (P.sleeping) { toast("ชู่ว… หลับอยู่"); return; }
@@ -648,33 +663,32 @@ static void ptTap(int x, int y) {
     return;
   }
   if (scr == SC_MENU) {
-    if (hitClose(x, y)) { scr = SC_PET; return; }
-    int t = tileAt(x, y);
-    if (t == 0) scr = SC_CATS; else if (t == 1) scr = SC_SCENE; else if (t == 2) scr = SC_INFO;
-    else if (t >= 3) toast("เร็ว ๆ นี้ในรอบถัดไป");
+    if (hitClose(x, y)) { go(SC_PET); return; }
+    int r = rowAt(y);
+    if (r == 0) go(SC_CATS); else if (r == 1) go(SC_SCENE); else if (r == 2) go(SC_INFO);
     return;
   }
-  if (hitBack(x, y)) { scr = (scr == SC_ITEMS) ? SC_CATS : SC_MENU; careArm = -1; return; }
+  if (hitBack(x, y)) { go(scr == SC_ITEMS ? SC_CATS : SC_MENU); return; }
   if (scr == SC_CATS) {
-    int t = tileAt(x, y);
-    if (t < 0 || t > 4) return;
-    if (t == K_SLEEP && P.sleeping) { P.sleeping = 0; P.pillow = 0; P.napUntil = 0; toast("ตื่นแล้ว!"); dirtyFlag = true; scr = SC_PET; return; }
-    careCat = t; careArm = -1; listScroll = 0; scr = SC_ITEMS; return;
+    int r = rowAt(y);
+    if (r < 0 || r > 4) return;
+    if (r == K_SLEEP && P.sleeping) { P.sleeping = 0; P.pillow = 0; P.napUntil = 0; toast("ตื่นแล้ว!"); dirtyFlag = true; go(SC_PET); return; }
+    careCat = r; go(SC_ITEMS); return;
   }
   if (scr == SC_ITEMS) {
-    if (y < IT_Y0) return;
-    int cx = (x - 14) / 116, ry = y - IT_Y0 + (int)listScroll, r = ry / (IT_H + 8);
-    if (cx < 0 || cx > 2 || (x - 14) % 116 >= IT_W || ry % (IT_H + 8) >= IT_H) return;
-    int i = r * 3 + cx;
+    if (y < LIST_Y0) return;
+    int cx = (x - 14) / 174, ry = y - LIST_Y0 + (int)listScroll, r = ry / (IT_H + ROW_GAP);
+    if (cx < 0 || cx > 1 || (x - 14) % 174 >= IT_W || ry % (IT_H + ROW_GAP) >= IT_H) return;
+    int i = r * 2 + cx;
     if (i >= CATS[careCat].count) return;
     bool wasOwned = owned(careCat, i);
     tapItem(careCat, i);
-    if (wasOwned) scr = SC_PET;   // go back to watch the pet
+    if (wasOwned) go(SC_PET);
     return;
   }
   if (scr == SC_SCENE) {
-    int t = tileAt(x, y);
-    if (t >= 0 && t < NSCENE) { P.scene = t; placePet(); dirtyFlag = true; char b[64]; snprintf(b, sizeof b, "ฉาก: %s", SCENES[t].name); toast(b); scr = SC_PET; }
+    int r = rowAt(y);
+    if (r >= 0 && r < NSCENE) { P.scene = r; placePet(); dirtyFlag = true; char b[64]; snprintf(b, sizeof b, "ฉาก: %s", SCENES[r].name); toast(b); go(SC_PET); }
     return;
   }
 }
@@ -682,10 +696,10 @@ static void ptTouch(bool down, int x, int y) {
   static bool was = false;
   if (down && !was) { downX = x; downY = lastY = y; downAt = pt_ms(); dragging = false; holdFired = false; }
   if (down && was) {
-    if (scr == SC_ITEMS && abs(y - downY) > 14 && downY > IT_Y0) dragging = true;
-    if (dragging) { listScroll -= (y - lastY); if (listScroll < 0) listScroll = 0; if (listScroll > itemsMax()) listScroll = itemsMax(); }
-    if (!holdFired && scr == SC_INFO && downY > 330 && downY < 420 && pt_ms() - downAt > 2000) {
-      holdFired = true; newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("เริ่มเลี้ยงตัวใหม่แล้ว"); scr = SC_PET;
+    if (curMax() > 0 && abs(y - downY) > 14 && downY > LIST_Y0) dragging = true;
+    if (dragging) { listScroll -= (y - lastY); if (listScroll < 0) listScroll = 0; if (listScroll > curMax()) listScroll = curMax(); }
+    if (!holdFired && scr == SC_INFO && downY > 330 && downY < 430 && pt_ms() - downAt > 2000) {
+      holdFired = true; newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("เริ่มเลี้ยงตัวใหม่แล้ว"); go(SC_PET);
     }
     lastY = y;
   }

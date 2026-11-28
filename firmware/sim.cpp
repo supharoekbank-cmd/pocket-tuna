@@ -29,15 +29,13 @@ int main(int argc, char **argv) {
   fb = (uint16_t *)calloc(SW * SH, 2);
   ptInit();
   run(60); dump("f0_home.raw");
-  tap(DX(petX), DY(petY) - 30); run(10); dump("f1_tap_pet.raw");
-  tap(310, 390); run(2); dump("f2_menu.raw");
-  tap(90, 130); run(2); dump("f3_cats.raw");
-  tap(90, 130); run(2); dump("f4_food.raw");
-  ptTouch(true, 180, 400); run(1); ptTouch(true, 180, 330); run(1); ptTouch(true, 180, 250); run(1); ptTouch(false, 180, 250); run(2); dump("f5_scrolled.raw");
-  listScroll = 0; tap(180, 140); run(25); dump("f6_eat.raw");
-  tap(310, 390); tap(260, 130); run(2); dump("f7_scene.raw");
-  tap(260, 140); run(30); tap(310, 390); tap(90, 260); run(2); dump("f8_info.raw");
-  tap(60, 40); tap(300, 40); run(40); simHour = 21; P.clean = 30; P.food = 15; run(5); dump("f9_night.raw");
-  tap(310, 390); tap(90, 130); tap(90, 370); run(2); dump("f10_sleep_items.raw"); tap(60, 140); run(30); dump("f11_sleeping.raw");
+  tap(310, 390); run(2); dump("f1_menu.raw");
+  tap(180, 140); run(2); dump("f2_cats.raw");
+  tap(180, 140); run(2); dump("f3_food.raw");
+  ptTouch(true, 180, 400); run(1); ptTouch(true, 180, 300); run(1); ptTouch(true, 180, 200); run(1); ptTouch(false, 180, 200); run(2); dump("f4_scrolled.raw");
+  listScroll = 0; tap(260, 150); run(25); dump("f5_eat.raw");
+  tap(310, 390); tap(180, 250); run(2); dump("f6_scene.raw");
+  tap(180, 250); run(30); tap(310, 390); tap(180, 360); run(2); dump("f7_info.raw");
+  tap(60, 40); tap(320, 40); run(40); simHour = 21; P.clean = 30; P.food = 15; run(5); dump("f8_night.raw");
   return 0;
 }

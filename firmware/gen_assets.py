@@ -62,7 +62,7 @@ EMO = ['🍚', '🐟', '🥛', '🍎', '🍳', '🍗', '🍦', '🍣', '🎂',
        '🌙', '😴', '🎵', '🧣', '🛏️',
        '🔒', '⭐', '💩', '🫧']
 for i, e in enumerate(EMO):
-    icons.append(('EMO%d' % i, emoji(e, 56)))
+    icons.append(('EMO%d' % i, emoji(e, 72)))
 icons.append(('EMO_BIG_STAR', emoji('⭐', 24)))
 icons.append(('EMO_SMALL', emoji('🍚', 34)))
 CAT = {
@@ -73,7 +73,7 @@ CAT = {
     'sleep': '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
 }
 for k in ['food', 'toy', 'hyg', 'med', 'sleep']:
-    icons.append(('CAT_' + k.upper(), svg(CAT[k], 56, sw=2)))
+    icons.append(('CAT_' + k.upper(), svg(CAT[k], 60, sw=2)))
 TAB = {
     'home': '<path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/>',
     'care': '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
@@ -83,7 +83,7 @@ TAB = {
     'menu': '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
 }
 for k in ['home', 'care', 'wear', 'scene', 'info', 'menu']:
-    icons.append(('TAB_' + k.upper(), svg(TAB[k], 56, sw=2)))
+    icons.append(('TAB_' + k.upper(), svg(TAB[k], 60, sw=2)))
 icons.append(('FAB', svg(TAB['menu'], 46, sw=2.4)))
 icons.append(('TAB_GAME', svg('<rect x="3" y="8" width="18" height="10" rx="5"/><path d="M8 11v4M6 13h4"/><circle cx="16" cy="12" r=".8"/><circle cx="18" cy="14" r=".8"/>', 56, sw=2)))
 HUD = [('HUD_FOOD', '#ff9f43', '<path d="M1 5.5h10a5 5 0 0 1-10 0z"/><rect x="3" y="1" width="1.6" height="3.2" rx=".8"/><rect x="7.2" y="1" width="1.6" height="3.2" rx=".8"/>'),
