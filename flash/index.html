@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ติดตั้ง Pocket Tuna</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;700&display=swap">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
+<style>
+:root{--bg:#141842;--card:#1f2560;--fg:#eef0ff;--muted:#aeb7f5;--pink:#ff9fbd;--ok:#8fe0a8}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(130% 70% at 50% 0%,#2a2f7a,#141842 60%,#0a0c22);color:var(--fg);
+  font:16px/1.6 "Noto Sans Thai",system-ui,sans-serif;min-height:100vh;padding:24px max(16px,env(safe-area-inset-left)) 40px}
+.wrap{max-width:560px;margin:0 auto}
+h1{font-size:1.6rem;margin:8px 0 4px}
+.sub{color:var(--muted);margin:0 0 20px}
+.card{background:var(--card);border-radius:16px;padding:18px 18px 14px;margin-bottom:14px}
+ol{margin:0;padding-left:1.3em}li{margin:6px 0}
+b{color:var(--pink)}
+esp-web-install-button button{font:700 18px "Noto Sans Thai",sans-serif;background:var(--pink);color:#2a1020;border:0;border-radius:14px;padding:14px 26px;cursor:pointer;width:100%}
+.warn{color:#ffd166;font-size:.92rem}
+small{color:var(--muted)}
+.ok{color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🐻 ติดตั้ง Pocket Tuna</h1>
+  <p class="sub">สำหรับบอร์ด Waveshare ESP32-S3-Touch-AMOLED-1.8 · เวอร์ชัน 1.0</p>
+
+  <div class="card">
+    <ol>
+      <li>เสียบบอร์ดเข้าคอมพิวเตอร์ด้วยสาย <b>USB-C</b> (ต้องเป็นสายที่ส่งข้อมูลได้ ไม่ใช่สายชาร์จอย่างเดียว)</li>
+      <li>เปิดหน้านี้ด้วย <b>Chrome</b> หรือ <b>Edge</b> บนคอมพิวเตอร์</li>
+      <li>กดปุ่มด้านล่าง → เลือกพอร์ต (มักชื่อ <b>USB JTAG/serial debug unit</b> หรือ <b>COM…</b>) → <b>Connect</b></li>
+      <li>เลือก <b>Install Pocket Tuna</b> → ให้ลบข้อมูลเดิม (Erase) ได้ → รอจนขึ้นว่าเสร็จ ประมาณ 1 นาที</li>
+      <li>ถอดสายแล้วเสียบใหม่ หรือกดปุ่ม PWR ค้างเพื่อปิดเปิดเครื่อง</li>
+    </ol>
+  </div>
+
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate">ติดตั้งลงบอร์ด</button>
+    <span slot="unsupported" class="warn">เบราว์เซอร์นี้ติดตั้งไม่ได้ ใช้ Chrome หรือ Edge บนคอมพิวเตอร์ (iPhone/iPad ใช้ไม่ได้)</span>
+    <span slot="not-allowed" class="warn">ต้องเปิดหน้านี้ผ่าน https</span>
+  </esp-web-install-button>
+
+  <div class="card" style="margin-top:14px">
+    <b>ถ้าหาพอร์ตไม่เจอ หรือติดตั้งไม่ผ่าน</b>
+    <ol>
+      <li>ถอดสาย → <b>กดปุ่ม BOOT ค้างไว้</b> → เสียบสาย → ปล่อยปุ่ม แล้วกดติดตั้งใหม่</li>
+      <li>ลองสาย USB-C เส้นอื่น หรือช่อง USB อื่นบนคอมพิวเตอร์</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <b>ใช้งาน</b>
+    <ul style="margin:6px 0 0;padding-left:1.2em">
+      <li>แตะ<b>ตัวหมี</b> → หมีกระโดดและมีหัวใจลอยขึ้น</li>
+      <li>แตะ<b>พื้นห้อง</b> → หมีเดินไปตรงนั้น</li>
+      <li>ไม่ได้แตะ 45 วินาที จอหรี่ · 60 วินาที จอดับ · แตะจอหรือกด BOOT เพื่อปลุก</li>
+    </ul>
+    <p><small>เวอร์ชันนี้ยังไม่ต่อ Wi‑Fi และยังไม่มีเสียง — จะเพิ่มในเวอร์ชันถัดไป</small></p>
+  </div>
+</div>
+</body>
+</html>
