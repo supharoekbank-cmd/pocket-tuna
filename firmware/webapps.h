@@ -472,10 +472,10 @@ static void tapWTimer(int x, int y) {
 // ======================= dispatch =======================
 // ======================= Wi-Fi + account set-up on the board (keyboard) =======================
 enum { KB_WIFI, KB_USER, KB_PIN };
-static uint8_t kbMode = KB_WIFI, kbShift = 0, kbSym = 0, kbShow = 1; static char kbBuf[72] = "", kbSsid[33] = "", kbUser[24] = "";
+static uint8_t kbMode = KB_WIFI, kbShift = 0, kbSym = 0, kbShow = 1, kbPage = 0; static char kbBuf[72] = "", kbSsid[33] = "", kbUser[24] = "";
 static uint32_t kbMsgSeen = 0;
 static void openWifi() { listScroll = 0; pt_netCmd(NC_SCAN, 0); go(SC_WIFI); }
-static void openKb(int mode) { kbMode = mode; kbBuf[0] = 0; kbShift = 0; kbSym = 0; kbShow = mode != KB_PIN; go(SC_KB); }
+static void openKb(int mode) { kbMode = mode; kbBuf[0] = 0; kbShift = 0; kbSym = 0; kbPage = 0; kbShow = mode != KB_PIN; go(SC_KB); }
 static void openLogin() { if (NV.wifi != 2) { toast("ต่อ Wi-Fi ก่อนนะ"); openWifi(); return; } openKb(KB_USER); }
 static void bars(int x, int y, int rssi, uint16_t c) {   // 4 signal bars
   int lv = rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : 1;
@@ -516,56 +516,55 @@ static void tapWWifi(int x, int y) {
     openKb(KB_WIFI); return;
   }
 }
-// keyboard (device px; 10 keys per row)
-static const char *KB_L[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-static const char *KB_S[3] = {"!@#$%^&*()", "-_=+[]{}\\|", ";:'\",.?/<>"};
-#define KB_X0 6
-#define KB_KW 35
-#define KB_KH 50
-#define KB_Y0 150
-static int kbRowY(int r) { return KB_Y0 + r * (KB_KH + 6); }
-static void kbKey(int x, int y, int w, const char *lab, uint16_t bg, uint8_t al, uint16_t fg) {
-  rrect(x + 1, y, w - 2, KB_KH, 10, bg, al); int tw = textW(WB21, lab); text(WB21, lab, x + w / 2 - tw / 2, y + KB_KH / 2 - 17, fg);
+// keyboard: big keys, 5 x 4 per page + page tabs (device px)
+
+static const char *KB_PAGES[4] = {"abcdefghijklmnopqrst", "uvwxyz._-@1234567890", "!#$%&*+=?/()[]{}<>~^", ";:'\",|\\`  "};
+static const char *KB_TABS[4] = {"abc", "uvw 123", "#+=", "อื่นๆ"};
+#define KG_X0 10
+#define KG_W 70
+#define KG_H 50
+#define KG_Y0 182
+#define KT_Y 140
+#define KB_Y 384
+static void kbKey(int x, int y, int w, int h, const char *lab, uint16_t bg, uint8_t al, uint16_t fg, const Font &f) {
+  rrect(x + 2, y + 2, w - 4, h - 4, 12, bg, al); int tw = textW(f, lab); text(f, lab, x + w / 2 - tw / 2, y + h / 2 - (int)(f.size * 0.76f), fg);
 }
+static int kbPages() { return kbMode == KB_USER ? 2 : 4; }
+static char kbChar(int pg, int i) { char c = KB_PAGES[pg][i]; if (kbShift && c >= 'a' && c <= 'z') c -= 32; return c; }
 static void drawKb() {
   blitShell(WS_SETTINGS, 0, 51); rect(4, 62, 360, 375, RGB(17, 20, 56));
   const char *title = kbMode == KB_WIFI ? "รหัส Wi-Fi" : kbMode == KB_USER ? "ชื่อผู้ใช้ (เหมือนในเว็บ)" : "PIN 8 หลัก";
   char b[96]; if (kbMode == KB_WIFI) snprintf(b, sizeof b, "%s · %s", title, kbSsid); else strlcpy(b, title, sizeof b);
-  char e[96]; ellip(W18, b, 330, e, sizeof e); text(W18, e, 18, 70, C_MU);
+  char e[96]; ellip(W18, b, 330, e, sizeof e); text(W18, e, 18, 62, C_MU);
   // field
-  rrect(14, 98, 340, 44, 12, 0xFFFF, 26);
+  rrect(10, 88, 348, 48, 14, 0xFFFF, 26);
   int n = strlen(kbBuf), tw, tx;
-  if (kbShow) { tw = textW(WB21, kbBuf); tx = tw > 260 ? 24 - (tw - 260) : 24; text(WB21, kbBuf, tx, 104, C_TX); }
-  else {   // hidden: dots (8 slots for the PIN)
-    int slots = kbMode == KB_PIN ? 8 : n; tx = 30; tw = 0;
-    for (int i = 0; i < slots && i < 24; i++) { if (i < n) disc(tx + i * 26, 120, 8, C_TX); else disc(tx + i * 26, 120, 4, C_DIM); }
-    tw = (n ? n : 0) * 26 - 14; if (tw < 0) tw = -8;
-  }
-  if ((pt_ms() / 500) & 1) rect(tx + tw + 2, 108, 2, 26, APPC[AP_TUNA]);
-  if (kbMode != KB_PIN) { rrect(296, 104, 52, 32, 10, 0xFFFF, 30); textC(W16, kbShow ? "ซ่อน" : "ดู", 322, 108, C_SOFT); }
+  if (kbShow) { tw = textW(WB25, kbBuf); tx = tw > 240 ? 22 - (tw - 240) : 22; text(WB25, kbBuf, tx, 93, C_TX); }
+  else { int slots = kbMode == KB_PIN ? 8 : n; tx = 32; for (int i = 0; i < slots && i < 18; i++) { if (i < n) disc(tx + i * 28, 112, 9, C_TX); else disc(tx + i * 28, 112, 4, C_DIM); } tw = n ? n * 28 - 16 : -8; }
+  if ((pt_ms() / 500) & 1) rect(tx + tw + 3, 97, 3, 30, APPC[AP_TUNA]);
+  if (kbMode != KB_PIN) { rrect(282, 93, 70, 38, 12, 0xFFFF, 34); textC(W20, kbShow ? "ซ่อน" : "ดู", 317, 97, C_SOFT); }
   if (kbMode == KB_PIN) {   // number pad 3x4
     static const char *P[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "ลบ", "0", "ตกลง"};
     for (int i = 0; i < 12; i++) {
-      int x = 14 + (i % 3) * 114, y = 152 + (i / 3) * 70; bool ok = i == 11;
-      rrect(x, y, 108, 62, 16, ok ? APPC[AP_TODO] : 0xFFFF, ok ? 255 : 26);
-      int w = textW(ok || i == 9 ? WB21 : WD39, P[i]); text(ok || i == 9 ? WB21 : WD39, P[i], x + 54 - w / 2, y + (ok || i == 9 ? 14 : 2), ok ? C_DARK : C_TX);
+      int x = 10 + (i % 3) * 116, y = 150 + (i / 3) * 72; bool ok = i == 11, wd = ok || i == 9;
+      rrect(x, y, 110, 66, 16, ok ? APPC[AP_TODO] : 0xFFFF, ok ? 255 : 26);
+      int w = textW(wd ? WB25 : WD39, P[i]); text(wd ? WB25 : WD39, P[i], x + 55 - w / 2, y + (wd ? 13 : 5), ok ? C_DARK : C_TX);
     }
     return;
   }
-  for (int r = 0; r < 4; r++) {
-    const char *row = r == 0 ? "1234567890" : kbSym ? KB_S[r - 1] : KB_L[r - 1];
-    int len = strlen(row), x0 = KB_X0 + (r == 3 && !kbSym ? KB_KW * 3 / 2 : (10 - len) * KB_KW / 2), y = kbRowY(r);
-    if (r == 3 && !kbSym) kbKey(KB_X0, y, KB_KW * 3 / 2, kbShift ? "AA" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX);
-    for (int i = 0; i < len; i++) { char k[2] = {row[i], 0}; if (kbShift && !kbSym && k[0] >= 'a' && k[0] <= 'z') k[0] -= 32; kbKey(x0 + i * KB_KW, y, KB_KW, k, 0xFFFF, 26, C_TX); }
-    if (r == 3 && !kbSym) kbKey(x0 + len * KB_KW, y, KB_KW * 3 / 2, "ลบ", 0xFFFF, 40, C_TX);
+  int np = kbPages(), tabW = 348 / np;
+  if (kbPage >= np) kbPage = 0;
+  for (int i = 0; i < np; i++) { bool on = kbPage == i; kbKey(10 + i * tabW, KT_Y, tabW, 40, KB_TABS[i], on ? APPC[AP_SCHED] : 0xFFFF, on ? 255 : 22, on ? C_DARK : C_MU, WB20); }
+  for (int i = 0; i < 20; i++) {
+    char c = kbChar(kbPage, i); if (!c || c == ' ') continue;
+    char lab[2] = {c, 0}; kbKey(KG_X0 + (i % 5) * KG_W, KG_Y0 + (i / 5) * KG_H, KG_W, KG_H, lab, 0xFFFF, 26, C_TX, WB25);
   }
-  int y = kbRowY(4);
-  kbKey(KB_X0, y, 70, kbSym ? "abc" : "#+=", 0xFFFF, 40, C_TX);
-  kbKey(KB_X0 + 70, y, 140, "เว้นวรรค", 0xFFFF, 26, C_TX);
-  kbKey(KB_X0 + 210, y, 60, "ลบ", 0xFFFF, 40, C_TX);
-  kbKey(KB_X0 + 270, y, 86, "ตกลง", APPC[AP_TODO], 255, C_DARK);
+  kbKey(10, KB_Y, 70, 50, kbShift ? "ABC" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX, WB20);
+  kbKey(80, KB_Y, 104, 50, "เว้นวรรค", 0xFFFF, 26, C_TX, WB20);
+  kbKey(184, KB_Y, 76, 50, "ลบ", 0xFFFF, 40, C_TX, WB20);
+  kbKey(260, KB_Y, 98, 50, "ตกลง", APPC[AP_TODO], 255, C_DARK, WB20);
 }
-static void kbAdd(char c) { int n = strlen(kbBuf); int max = kbMode == KB_PIN ? 8 : kbMode == KB_USER ? 16 : 63; if (n < max) { kbBuf[n] = c; kbBuf[n + 1] = 0; } if (kbShift == 1) kbShift = 0; }
+static void kbAdd(char c) { int n = strlen(kbBuf); int max = kbMode == KB_PIN ? 8 : kbMode == KB_USER ? 16 : 63; if (n < max) { kbBuf[n] = c; kbBuf[n + 1] = 0; } }
 static void kbDel() { int n = strlen(kbBuf); if (n) kbBuf[n - 1] = 0; }
 static void kbOk() {
   if (kbMode == KB_WIFI) { char a[128]; snprintf(a, sizeof a, "%s\x1f%s", kbSsid, kbBuf); pt_netCmd(NC_WIFI_SET, a); NV.setupBusy = 1; strcpy(NV.portalMsg, "กำลังต่อ…"); go(SC_WIFI); return; }
@@ -575,22 +574,20 @@ static void kbOk() {
 }
 static void tapKb(int x, int y) {
   if (y < 62) { go(kbMode == KB_WIFI ? SC_WIFI : SC_SETTINGS); return; }
-  if (kbMode != KB_PIN && x >= 296 && y >= 98 && y < 142) { kbShow ^= 1; return; }
-  pt_beep(1200, 10);
+  if (kbMode != KB_PIN && x >= 282 && y >= 88 && y < 136) { kbShow ^= 1; return; }
   if (kbMode == KB_PIN) {
-    if (y < 152) return; int c = (x - 14) / 114, r = (y - 152) / 70; if (c < 0 || c > 2 || r > 3) return; int i = r * 3 + c;
+    if (y < 150) return; int c = (x - 10) / 116, r = (y - 150) / 72; if (c < 0 || c > 2 || r > 3) return; int i = r * 3 + c;
+    pt_beep(1200, 10);
     if (i == 9) kbDel(); else if (i == 11) kbOk(); else kbAdd(i == 10 ? '0' : '1' + i);
     return;
   }
-  int r = (y - KB_Y0) / (KB_KH + 6); if (y < KB_Y0 || r > 4) return;
-  if (r == 4) { int bx = x - KB_X0; if (bx < 70) kbSym ^= 1; else if (bx < 210) kbAdd(' '); else if (bx < 270) kbDel(); else kbOk(); return; }
-  const char *row = r == 0 ? "1234567890" : kbSym ? KB_S[r - 1] : KB_L[r - 1];
-  int len = strlen(row), x0 = KB_X0 + (r == 3 && !kbSym ? KB_KW * 3 / 2 : (10 - len) * KB_KW / 2);
-  if (r == 3 && !kbSym) { if (x < x0) { kbShift = kbShift ? 0 : 1; return; } if (x >= x0 + len * KB_KW) { kbDel(); return; } }
-  int i = (x - x0) / KB_KW; if (x < x0 || i >= len) return;
-  char c = row[i]; if (kbShift && !kbSym && c >= 'a' && c <= 'z') c -= 32;
-  if (kbMode == KB_USER && !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) return;
-  kbAdd(c);
+  if (y >= KT_Y && y < KT_Y + 40) { int np = kbPages(), i = (x - 10) / (348 / np); if (i >= 0 && i < np) kbPage = i; return; }
+  if (y >= KB_Y) { pt_beep(1200, 10); if (x < 80) kbShift ^= 1; else if (x < 184) kbAdd(' '); else if (x < 260) kbDel(); else kbOk(); return; }
+  if (y < KG_Y0 || y >= KG_Y0 + 4 * KG_H) return;
+  int c = (x - KG_X0) / KG_W, r = (y - KG_Y0) / KG_H; if (c < 0 || c > 4) return;
+  char ch = kbChar(kbPage, r * 5 + c); if (!ch || ch == ' ') return;
+  if (kbMode == KB_USER && !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-')) return;
+  pt_beep(1200, 10); kbAdd(ch);
 }
 
 // ======================= settings (web style) =======================
