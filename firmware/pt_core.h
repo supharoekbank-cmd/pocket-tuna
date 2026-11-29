@@ -20,6 +20,15 @@ void pt_save(const void *p, int len);
 bool pt_load(void *p, int len);
 void pt_saveK(const char *k, const void *p, int len);
 bool pt_loadK(const char *k, void *p, int len);
+// ---- device settings (saved on the board)
+struct Cfg { uint32_t magic; uint8_t vol, bri, offIx, tap, nWt, nRem, nTask, pad; };
+static Cfg CFG = {0x43464731u, 75, 80, 2, 1, 1, 1, 1, 0};
+static const uint16_t OFF_S[6] = {15, 30, 60, 120, 300, 0};   // 0 = never
+struct BattInfo { int pct, mv; bool chg, usb, ok; };
+void pt_applyCfg();             // device: apply volume/brightness/timeout
+void pt_batt(BattInfo &b);      // device: battery from the AXP2101
+static void cfgLoad() { Cfg c; if (pt_loadK("cfg", &c, sizeof c) && c.magic == CFG.magic) CFG = c; pt_applyCfg(); }
+static void cfgSave() { pt_saveK("cfg", &CFG, sizeof CFG); pt_applyCfg(); }
 void pt_beep(int f, int ms);
 
 #define SW 368
@@ -579,9 +588,8 @@ static void drawMenu() {
   bigRow(3, &TAB_HOME, "หน้าหลัก", false, "นาฬิกา · แอป", RGB(174, 183, 245));
   bigRow(4, EMOJI[43], "มินิเกม", false, "เล่นได้ดาว", RGB(174, 183, 245));
   bigRow(5, EMOJI[63], "เพื่อน", false, "สัตว์ของทุกคน", RGB(174, 183, 245));
-  bigRow(6, EMOJI[60], "ตั้งค่า", false, "Wi-Fi · บัญชี · ตรวจระบบ", RGB(174, 183, 245));
   panelHeader("เมนู", false);
-  scrollBar(listMax(7, ROW_H));
+  scrollBar(listMax(6, ROW_H));
 }
 static void drawCats() {
   rect(4, 11, 360, 426, NAVY, 240);
@@ -776,7 +784,7 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.2"
+#define FW_VER "5.3"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
@@ -1188,7 +1196,7 @@ static uint32_t wtSeqSeen = 0;
 static void netApply() {   // called when NV changes
   if (NV.ver == netVerSeen) return;
   netVerSeen = NV.ver;
-  if (NV.wtNewSeq != wtSeqSeen) { if (wtSeqSeen) { char b[80]; snprintf(b, sizeof b, "%s ส่งเสียงมา", NV.wtNewName); toast(b); pt_beep(784, 90); pt_beep(1175, 140); wantWake = true; } wtSeqSeen = NV.wtNewSeq; }
+  if (NV.wtNewSeq != wtSeqSeen) { if (wtSeqSeen && CFG.nWt) { char b[80]; snprintf(b, sizeof b, "%s ส่งเสียงมา", NV.wtNewName); toast(b); pt_beep(784, 90); pt_beep(1175, 140); wantWake = true; } wtSeqSeen = NV.wtNewSeq; }
   if (NV.acct == 1 && NV.waterCup > 0) {
     A.goal = (NV.waterGoal + NV.waterCup - 1) / NV.waterCup; if (A.goal < 1) A.goal = 8;
     A.water = NV.waterToday / NV.waterCup;
@@ -1202,13 +1210,13 @@ static void remindersCheck() {
   if (NV.acct != 1) return;
   char td[12]; todayStr(td);
   uint32_t ls = localSec(); int now = (ls / 60) % 1440;
-  for (int i = 0; i < NV.nev; i++) {
+  for (int i = 0; i < NV.nev && CFG.nRem; i++) {
     NetEv &e = NV.ev[i]; if (strcmp(e.d, td) || !e.tm[0]) continue;
     int t = atoi(e.tm) * 60 + atoi(e.tm + 3);
     if (now >= t - 10 && now < t && fireOnce(hashS(e.id, 1))) { char b[96]; snprintf(b, sizeof b, "อีก %d นาที: %s", t - now, e.t); toast(b); pt_beep(988, 120); pt_beep(1319, 160); wantWake = true; }
     if (now >= t && now < t + 3 && fireOnce(hashS(e.id, 2))) { char b[96]; snprintf(b, sizeof b, "%s %s", e.tm, e.t); startRing(b); }
   }
-  for (int i = 0; i < NV.ntodo; i++) {
+  for (int i = 0; i < NV.ntodo && CFG.nTask; i++) {
     NetTodo &t = NV.todo[i]; if (t.done || strcmp(t.due, td) || !t.tm[0]) continue;
     int tt = atoi(t.tm) * 60 + atoi(t.tm + 3);
     if (now >= tt && now < tt + 3 && fireOnce(hashS(t.id, 3))) { char b[96]; snprintf(b, sizeof b, "ถึงเวลา: %s", t.t); startRing(b); }
@@ -1478,7 +1486,7 @@ static float curMax() {
   if (scr == SC_ITEMS) return itemsMax();
   if (scr == SC_CATS) return listMax(5, ROW_H);
   if (scr == SC_SCENE) return listMax(NSCENE, ROW_H);
-  if (scr == SC_MENU) return listMax(7, ROW_H);
+  if (scr == SC_MENU) return listMax(6, ROW_H);
   if (scr == SC_TODO) { int ix[24]; return listMax(TODO_N + todoVisible(ix), ROW_H); }
   if (scr == SC_SCHED) return schedMax();
   if (scr == SC_FRIENDS) return listMax(NV.nfr, ROW_H);
@@ -1489,6 +1497,7 @@ static float curMax() {
 }
 static void go(int s) { scr = s; listScroll = 0; careArm = -1; }
 static void ptTap(int x, int y) {
+  if (CFG.tap) pt_beep(1400, 12);
   if (scr == SC_PET) {
     if (P.dead) { if (y >= 356 && y <= 410) { newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("ฟักไข่แล้ว!"); } return; }
     if (x >= FAB_X - 8 && y >= FAB_Y - 8) { go(SC_MENU); return; }
@@ -1508,7 +1517,7 @@ static void ptTap(int x, int y) {
     if (hitClose(x, y)) { go(SC_PET); return; }
     int r = rowAt(y);
     if (r == 0) go(SC_CATS); else if (r == 1) go(SC_SCENE); else if (r == 2) go(SC_INFO); else if (r == 3) go(SC_HOME);
-    else if (r == 4) go(SC_GAMES); else if (r == 5) { pt_netCmd(NC_FRIENDS, 0); go(SC_FRIENDS); } else if (r == 6) go(SC_SETTINGS);
+    else if (r == 4) go(SC_GAMES); else if (r == 5) { pt_netCmd(NC_FRIENDS, 0); go(SC_FRIENDS); }
     return;
   }
   if (scr == SC_RING) { tapRing(x, y); return; }
@@ -1525,7 +1534,7 @@ static void ptTap(int x, int y) {
     if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
     go(to[i]); return;
   }
-  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_WTCHAT ? SC_WALKIE : (scr == SC_GAMES || scr == SC_FRIENDS || scr == SC_SETTINGS) ? SC_MENU : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_WTCHAT ? SC_WALKIE : (scr == SC_GAMES || scr == SC_FRIENDS) ? SC_MENU : scr == SC_PORTAL ? SC_SETTINGS : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
   if (scr == SC_SETTINGS) { tapSettings(x, y); return; }
   if (scr == SC_PORTAL || scr == SC_SCHED) return;
   if (scr == SC_FRIENDS) { tapFriends(x, y); return; }
@@ -1581,6 +1590,7 @@ static void ptTouch(bool down, int x, int y) {
 }
 
 static void ptInit() {
+  cfgLoad();
   if (!pt_load(&P, sizeof(P)) || P.magic != PET_MAGIC) newPet();
   if (P.scene >= NSCENE) P.scene = 0;
   decay();

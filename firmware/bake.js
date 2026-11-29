@@ -22,6 +22,7 @@ const G={};
 // --- shells (data empty except where layout needs it)
 await p.evaluate(u=>window.__appsAdopt(u),sample);
 await open(-1);G.home=await rects(['#hm-time','#hm-date','#hm-sub','.happ i','.happ span']);
+await p.evaluate(g=>{const b=document.createElement('div');b.id='hm-gear';b.style.cssText='position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;z-index:5';b.innerHTML=g;document.getElementById('home').appendChild(b)},'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#aeb7f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>');
 await css('#hm-time,#hm-date,#hm-sub{visibility:hidden}');await shot('home','home');
 const AP={chat:1,todo:2,sched:3,water:4,alarm:5,timer:6,walkie:7};
 await css('#ap-clk{visibility:hidden}');
@@ -48,6 +49,7 @@ await css('#ap-clk{visibility:hidden}.aclock,.arow3 .abtn,.apre button{color:tra
 await css('');await p.evaluate(()=>document.querySelectorAll('.aseg button')[0].click());
 await open(AP.walkie);await css('#ap-clk{visibility:hidden}#ap-b{visibility:hidden}');await shot('walkie','app');
 await open(AP.chat);await css('#ap-clk{visibility:hidden}#ap-b{visibility:hidden}');await shot('chat','app');
+await p.evaluate(()=>{document.getElementById('ap-t').textContent='ตั้งค่า';document.getElementById('app').style.setProperty('--c','#aeb7f5')});await shot('settings','app');
 await open(AP.todo);await p.evaluate(u=>window.__appsAdopt(u),empty);await css('');await shot('todo_empty_ref','app');
 fs.writeFileSync('geom.json',JSON.stringify(G,null,0));
 await b.close();})();

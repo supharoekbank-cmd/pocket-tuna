@@ -102,6 +102,7 @@ static void drawWHome() {
   }
 }
 static void tapWHome(int x, int y) {
+  if (inR(x, y, 204, 0, 36, 38)) { pt_beep(880, 30); listScroll = 0; go(SC_SETTINGS); return; }
   static const float TX[4] = {12.5f, 67.5f, 122.5f, 177.5f}, TY[2] = {101, 184.9f};
   for (int i = 0; i < 8; i++) if (inR(x, y, TX[i % 4] - 2, TY[i / 4], 54, 70)) {
     pt_beep(880, 30);
@@ -407,7 +408,105 @@ static void tapWTimer(int x, int y) {
 }
 
 // ======================= dispatch =======================
-static bool wOwns(int s) { return s == SC_HOME || s == SC_TODO || s == SC_SCHED || s == SC_WATER || s == SC_ALARM || s == SC_ALEDIT || s == SC_TIMER || s == SC_CHAT; }
+// ======================= settings (web style) =======================
+enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG };
+struct SRow { uint8_t k; const char *t; };
+static const SRow SROWS[] = {
+  {SR_HEAD, "เสียง"}, {SR_VOL, "ระดับเสียง"}, {SR_TAP, "เสียงเวลาแตะ"},
+  {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับเมื่อไม่ได้ใช้"},
+  {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนก่อนนัด"}, {SR_NTASK, "เตือนงานตามเวลา"},
+  {SR_HEAD, "การสั่น"}, {SR_VIB, "สั่นเมื่อแจ้งเตือน"},
+  {SR_HEAD, "การเชื่อมต่อ"}, {SR_WIFI, "Wi-Fi"}, {SR_SYNC, "ซิงก์ข้อมูล"},
+  {SR_HEAD, "แบตเตอรี่"}, {SR_BATT, "แบต"},
+  {SR_HEAD, "บัญชี"}, {SR_ACCT, "บัญชี"},
+  {SR_HEAD, "ข้อมูลเครื่อง"}, {SR_VER, "เวอร์ชัน"}, {SR_DIAG, "ตรวจระบบ"},
+};
+#define NSROW (int)(sizeof(SROWS) / sizeof(SROWS[0]))
+static float srY(int i) { float y = L_TOP + 2; for (int k = 0; k < i; k++) y += SROWS[k].k == SR_HEAD ? 22 : L_PITCH; return y; }
+static bool acctConfirm = false; static uint32_t acctConfirmAt = 0;
+static void swDraw(float x, float y, bool on, uint16_t c, uint8_t al = 255) {   // web .asw 42x24
+  int sx = WX(x), sy = WY(y), sw = WS(42), sh = WS(24);
+  rrect(sx, sy, sw, sh, sh / 2, on ? c : RGB(58, 65, 128), al); disc(sx + WS(on ? 30 : 12), sy + sh / 2, WS(9), on ? 0xFFFF : C_SOFT, al);
+}
+static void pmDraw(float y, const char *val) {   // [-] value [+] at the right of a row
+  rrect(WX(132), WY(y + 4), WS(32), WS(32), WS(10), 0xFFFF, 26); mask(MK_MINUS, WX(148) - 15, WY(y + 20) - 15, C_TX);
+  rrect(WX(196), WY(y + 4), WS(32), WS(32), WS(10), 0xFFFF, 26); mask(MK_PLUS, WX(212) - 15, WY(y + 20) - 15, C_TX);
+  wTextMidC(WB20, val, 180, y, 40, C_TX);
+}
+static void drawWSettings() {
+  listBottomCss = 278; blitShell(WS_SETTINGS);
+  float sc = listScroll / 1.5f; char b[96]; BattInfo bt; pt_batt(bt);
+  for (int i = 0; i < NSROW; i++) {
+    float y = srY(i) - sc; const SRow &r = SROWS[i];
+    if (r.k == SR_HEAD) { if (y > 30 && y < 280) wTextMid(W18, r.t, WX(12), y, 22, C_DIM); continue; }
+    if (y > listBottomCss || y + 40 < L_TOP) continue;
+    bool dis = r.k == SR_VIB; uint8_t al = dis ? 115 : 255;
+    rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, 20);
+    const char *sub = 0; char sb[80] = "";
+    switch (r.k) {
+      case SR_VOL: snprintf(b, sizeof b, "%d%%", CFG.vol); pmDraw(y, CFG.vol ? b : "ปิด"); break;
+      case SR_BRI: snprintf(b, sizeof b, "%d%%", CFG.bri); pmDraw(y, b); break;
+      case SR_OFF: if (OFF_S[CFG.offIx]) { int s = OFF_S[CFG.offIx]; snprintf(b, sizeof b, s < 60 ? "%d วิ" : "%d นาที", s < 60 ? s : s / 60); } else strcpy(b, "ไม่ดับ"); pmDraw(y, b); break;
+      case SR_TAP: swDraw(182, y + 8, CFG.tap, RGB(143, 224, 168)); break;
+      case SR_NWT: swDraw(182, y + 8, CFG.nWt, RGB(143, 224, 168)); break;
+      case SR_NREM: swDraw(182, y + 8, CFG.nRem, RGB(143, 224, 168)); break;
+      case SR_NTASK: swDraw(182, y + 8, CFG.nTask, RGB(143, 224, 168)); break;
+      case SR_VIB: swDraw(182, y + 8, false, 0, al); sub = "บอร์ดนี้ไม่มีมอเตอร์สั่น"; break;
+      case SR_WIFI:
+        if (NV.wifi == 2) snprintf(sb, sizeof sb, "%s · %d dBm", NV.ssid, NV.dRssi); else if (NV.wifi == 1) snprintf(sb, sizeof sb, "กำลังต่อ %s", NV.ssid); else if (NV.wifi == 3) snprintf(sb, sizeof sb, "ต่อ %s ไม่ได้", NV.ssid); else strcpy(sb, "ยังไม่ได้ตั้ง");
+        sub = sb; textR(W18, "ตั้งค่า ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+      case SR_SYNC:
+        if (NV.syncing) strcpy(sb, "กำลังซิงก์…"); else if (NV.syncAt) snprintf(sb, sizeof sb, "ล่าสุด %u นาทีก่อน", (unsigned)((pt_now() - NV.syncAt) / 60)); else strcpy(sb, NV.acct == 1 ? "ยังไม่เคยซิงก์" : "ต้องเข้าบัญชีก่อน");
+        sub = sb; textR(W18, "ซิงก์เลย ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+      case SR_BATT: {
+        if (!bt.ok) { sub = "อ่านค่าแบตไม่ได้"; break; }
+        snprintf(sb, sizeof sb, "%.2f V%s", bt.mv / 1000.0f, bt.chg ? " · กำลังชาร์จ" : bt.usb ? " · เสียบสาย" : ""); sub = sb;
+        int bx = WX(170), byy = WY(y + 11), bw = WS(48), bh = WS(18), pc = bt.pct < 0 ? 0 : bt.pct > 100 ? 100 : bt.pct;
+        rrect(bx, byy, bw, bh, 6, C_SOFT); rrect(bx + 3, byy + 3, bw - 6, bh - 6, 4, RGB(30, 34, 84)); rect(bx + bw, byy + bh / 2 - 5, 4, 10, C_SOFT);
+        uint16_t c = pc <= 15 ? RGB(255, 93, 122) : bt.chg ? RGB(143, 224, 168) : RGB(255, 209, 102);
+        if (pc) rrect(bx + 5, byy + 5, (bw - 10) * pc / 100, bh - 10, 3, c);
+        snprintf(b, sizeof b, "%d%%", pc); textR(WB20, b, bx - 8, WY(y + 20) - 15, C_TX); break; }
+      case SR_ACCT:
+        if (NV.acct == 1) { snprintf(sb, sizeof sb, "%s · เชื่อมกับมือถือแล้ว", NV.user); textR(W18, acctConfirm ? "แตะอีกครั้ง" : "ออก ›", WX(224), WY(y + 20) - 14, acctConfirm ? RGB(255, 125, 99) : APPC[AP_TUNA]); }
+        else { strcpy(sb, NV.acct == 2 ? "PIN ไม่ถูก ลองใหม่" : "ยังไม่ได้เข้าบัญชี"); textR(W18, "เข้า ›", WX(224), WY(y + 20) - 14, APPC[AP_TUNA]); }
+        sub = sb; break;
+      case SR_VER: snprintf(sb, sizeof sb, "Pocket Tuna %s · บูตครั้งที่ %u", FW_VER, (unsigned)NV.dBootN); sub = sb; break;
+      case SR_DIAG: sub = "Wi-Fi · เซิร์ฟเวอร์ · หน่วยความจำ"; textR(W18, "ดู ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+    }
+    if (sub) { wText(W21, r.t, 16, y + 3, 14, 1.3f, C_TX, al); char e[96]; ellip(W16, sub, WS(r.k == SR_BATT ? 130 : 150), e, sizeof e); wText(W16, e, 16, y + 22, 11, 1.3f, C_MU, al); }
+    else wTextMid(W21, r.t, WX(16), y, 40, C_TX, al);
+  }
+  listClip(WS_SETTINGS); apClock();
+  if (acctConfirm && pt_ms() - acctConfirmAt > 3000) acctConfirm = false;
+}
+static void tapWSettings(int x, int y) {
+  float sc = listScroll / 1.5f;
+  for (int i = 0; i < NSROW; i++) {
+    const SRow &r = SROWS[i]; if (r.k == SR_HEAD) continue; float yy = srY(i) - sc;
+    if (y < WY(yy) || y >= WY(yy + 40) || y < WY(L_TOP)) continue;
+    bool minus = x >= WX(130) && x < WX(166), plus = x >= WX(194);
+    switch (r.k) {
+      case SR_VOL: if (minus) CFG.vol = CFG.vol >= 10 ? CFG.vol - 10 : 0; else if (plus) CFG.vol = CFG.vol + 10 > 100 ? 100 : CFG.vol + 10; else return; cfgSave(); pt_beep(880, 60); return;
+      case SR_BRI: if (minus) CFG.bri = CFG.bri > 20 ? CFG.bri - 10 : 10; else if (plus) CFG.bri = CFG.bri + 10 > 100 ? 100 : CFG.bri + 10; else return; cfgSave(); return;
+      case SR_OFF: if (minus && CFG.offIx > 0) CFG.offIx--; else if (plus && CFG.offIx < 5) CFG.offIx++; else return; cfgSave(); return;
+      case SR_TAP: CFG.tap ^= 1; cfgSave(); return;
+      case SR_NWT: CFG.nWt ^= 1; cfgSave(); return;
+      case SR_NREM: CFG.nRem ^= 1; cfgSave(); return;
+      case SR_NTASK: CFG.nTask ^= 1; cfgSave(); return;
+      case SR_VIB: toast("บอร์ดนี้ไม่มีมอเตอร์สั่น"); return;
+      case SR_WIFI: pt_netCmd(NC_PORTAL, 0); scr = SC_PORTAL; return;
+      case SR_SYNC: if (NV.acct == 1) { pt_netCmd(NC_SYNC, 0); toast("กำลังซิงก์…"); } else toast("เข้าบัญชีก่อนนะ"); return;
+      case SR_ACCT:
+        if (NV.acct != 1) { pt_netCmd(NC_PORTAL, 0); scr = SC_PORTAL; return; }
+        if (!acctConfirm) { acctConfirm = true; acctConfirmAt = pt_ms(); return; }
+        acctConfirm = false; pt_netCmd(NC_LOGOUT, 0); toast("ออกจากบัญชีแล้ว"); return;
+      case SR_DIAG: showDiag = true; return;
+    }
+    return;
+  }
+}
+
+static bool wOwns(int s) { return (s == SC_SETTINGS && !showDiag) || s == SC_HOME || s == SC_TODO || s == SC_SCHED || s == SC_WATER || s == SC_ALARM || s == SC_ALEDIT || s == SC_TIMER || s == SC_CHAT; }
 static void drawWChat() {
   blitShell(WS_CHAT);
   emptyMsg("คุยกับสัตว์ด้วยเสียง\nยังทำบนบอร์ดไม่เสร็จ\nใช้ในมือถือไปก่อนนะ", 110);
@@ -416,7 +515,7 @@ static void drawWChat() {
 static void wDraw() {
   switch (scr) {
     case SC_HOME: drawWHome(); break; case SC_TODO: drawWTodo(); break; case SC_SCHED: drawWSched(); break; case SC_WATER: drawWWater(); break;
-    case SC_ALARM: drawWAlarm(); break; case SC_ALEDIT: drawWAlEdit(); break; case SC_TIMER: drawWTimer(); break; case SC_CHAT: drawWChat(); break;
+    case SC_ALARM: drawWAlarm(); break; case SC_ALEDIT: drawWAlEdit(); break; case SC_TIMER: drawWTimer(); break; case SC_CHAT: drawWChat(); break; case SC_SETTINGS: drawWSettings(); break;
   }
 }
 static void wTap(int x, int y) {
@@ -426,12 +525,13 @@ static void wTap(int x, int y) {
   }
   switch (scr) {
     case SC_HOME: tapWHome(x, y); break; case SC_TODO: tapWTodo(x, y); break; case SC_SCHED: tapWSched(x, y); break; case SC_WATER: tapWWater(x, y); break;
-    case SC_ALARM: tapWAlarm(x, y); break; case SC_ALEDIT: tapWAlEdit(x, y); break; case SC_TIMER: tapWTimer(x, y); break;
+    case SC_ALARM: tapWAlarm(x, y); break; case SC_ALEDIT: tapWAlEdit(x, y); break; case SC_TIMER: tapWTimer(x, y); break; case SC_SETTINGS: tapWSettings(x, y); break;
   }
 }
 static float wMax() {
   if (scr == SC_TODO) { listBottomCss = 230; return wListMax(todoContent()); }
   if (scr == SC_SCHED) { float h = (schedCount() * L_PITCH - (230 - 86)) * 1.5f; return h > 0 ? h : 0; }
   if (scr == SC_ALARM) { listBottomCss = 230; return wListMax(NV.nal * 55.9f); }
+  if (scr == SC_SETTINGS) { listBottomCss = 278; return wListMax(srY(NSROW) - L_TOP + 4); }
   return 0;
 }

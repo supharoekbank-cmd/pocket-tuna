@@ -10,15 +10,16 @@
 #include "SensorPCF85063.hpp"
 #include "ESP_I2S.h"
 #include "es8311.h"
+#define XPOWERS_CHIP_AXP2101
+#include "XPowersLib.h"
 #include "pt_core.h"
 void audioPlay(int16_t *pcm, uint32_t n);
 extern int16_t *recBuf; extern volatile uint32_t recLen; extern int16_t *volatile playBuf;
 #include "net.h"
 #include "petcloud.h"
 
-#define BRIGHT 200
-#define DIM_MS 45000
-#define OFF_MS 60000
+static int BRIGHT = 200; static uint32_t DIM_MS = 45000, OFF_MS = 60000;
+static XPowersPMU pmu; static bool pmuOK = false;
 #define TZ_OFFSET (7 * 3600)   // Thailand
 
 Adafruit_XCA9554 expander;
@@ -63,7 +64,7 @@ bool audioOK = false;
 #define REC_MAX (16000 * 20)
 int16_t *recBuf = nullptr; volatile uint32_t recLen = 0; volatile bool recOn = false; volatile int recLv = 0;
 int16_t *volatile playBuf = nullptr; volatile uint32_t playLen = 0;
-void pt_beep(int f, int ms) { if (toneQ) { Tone t = {(uint16_t)f, (uint16_t)ms}; xQueueSend(toneQ, &t, 0); } }
+void pt_beep(int f, int ms) { if (toneQ && CFG.vol) { Tone t = {(uint16_t)f, (uint16_t)ms}; xQueueSend(toneQ, &t, 0); } }
 void pt_rec(bool on) { if (!recBuf) return; if (on) { recLen = 0; recLv = 0; } recOn = on; }
 int pt_recLevel() { return recLv; }
 uint32_t pt_recMs() { return recLen / 16; }
@@ -102,16 +103,17 @@ static void audioTask(void *) {
     memset(buf, 0, sizeof(buf)); i2s.write((uint8_t *)buf, 64 * 4);
   }
 }
+static es8311_handle_t es = nullptr;
 static void audioInit() {
   pinMode(PA, OUTPUT); digitalWrite(PA, HIGH);
   i2s.setPins(BCLKPIN, WSPIN, DIPIN, DOPIN, MCLKPIN);
   if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return;
-  es8311_handle_t es = es8311_create(0, ES8311_ADDRRES_0);
+  es = es8311_create(0, ES8311_ADDRRES_0);
   if (!es) return;
   es8311_clock_config_t clk = {false, false, true, 16000 * 256, 16000};
   if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return;
   es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
-  es8311_voice_volume_set(es, 75, NULL);
+  es8311_voice_volume_set(es, CFG.vol, NULL);
   es8311_microphone_config(es, false);
   es8311_microphone_gain_set(es, ES8311_MIC_GAIN_24DB);
   recBuf = (int16_t *)ps_malloc(REC_MAX * 2);
@@ -145,6 +147,17 @@ static void setRtcLocal(uint32_t t) {
 // ---- touch / power
 int bright = BRIGHT; bool screenOn = true; uint32_t lastTouch = 0; bool wasDown = false;
 static void setBright(int b) { bright = b; gfx->setBrightness(b); }
+void pt_applyCfg() {
+  if (es) es8311_voice_volume_set(es, CFG.vol, NULL);
+  BRIGHT = 255 * CFG.bri / 100; if (BRIGHT < 20) BRIGHT = 20;
+  uint32_t off = OFF_S[CFG.offIx] * 1000UL; OFF_MS = off ? off : 0xFFFFFFFFu; DIM_MS = off ? (off > 20000 ? off - 15000 : off * 2 / 3) : 0xFFFFFFFFu;
+  if (gfx && screenOn && bright) setBright(BRIGHT);
+}
+void pt_batt(BattInfo &b) {
+  static BattInfo c = {0, 0, false, false, false}; static uint32_t at = 0;
+  if (pmuOK && (!at || millis() - at > 4000)) { at = millis(); c.ok = pmu.isBatteryConnect(); c.pct = pmu.getBatteryPercent(); c.mv = pmu.getBattVoltage(); c.chg = pmu.isCharging(); c.usb = pmu.isVbusIn(); }
+  b = c;
+}
 static bool readTouch(int &x, int &y) {
   if (!touchOK) return false;
   int n = TP->IIC_Read_Device_Value(TP->Arduino_IIC_Touch::Value_Information::TOUCH_FINGER_NUMBER);
@@ -165,6 +178,8 @@ void setup() {
   }
   pinMode(0, INPUT_PULLUP);
   for (int i = 0; i < 5 && !touchOK; i++) { touchOK = TP->begin(); if (!touchOK) delay(300); }
+  pmuOK = pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, IIC_SDA, IIC_SCL);
+  if (pmuOK) { pmu.enableBattDetection(); pmu.enableVbusVoltageMeasure(); pmu.enableBattVoltageMeasure(); pmu.enableSystemVoltageMeasure(); }
   rtcOK = rtc.begin(Wire, IIC_SDA, IIC_SCL);
   if (rtcOK) {
     RTC_DateTime t = rtc.getDateTime();
