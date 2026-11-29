@@ -55,9 +55,32 @@ static int curApp() {
     case SC_TIMER: return AP_TIMER; case SC_WALKIE: case SC_WTCHAT: return AP_WALKIE; case SC_CHAT: return AP_CHAT; }
   return AP_TUNA;
 }
+static void headSeg();
 static void apClock() {   // header clock: #ap-clk, 13px bold #aeb7f5, right of title
+  headSeg();
   uint32_t ls = localSec(); char b[8]; snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
   int w = textW(WB20, b); wTextMid(WB20, b, WX(198) - w, 7.5f, 16.9f, C_MU);
+}
+// merged apps: two-way switch in the header (งาน | นัด, ปลุก | จับเวลา)
+static bool segPair(int s, int &a, int &b) {
+  if (s == SC_TODO || s == SC_SCHED) { a = SC_TODO; b = SC_SCHED; return true; }
+  if (s == SC_ALARM || s == SC_TIMER) { a = SC_ALARM; b = SC_TIMER; return true; }
+  return false;
+}
+static void headSeg() {
+  int a, b; if (!segPair(scr, a, b)) return;
+  const char *la = a == SC_TODO ? "งาน" : "ปลุก", *lb = a == SC_TODO ? "นัด" : "จับเวลา";
+  uint16_t ca = a == SC_TODO ? APPC[AP_TODO] : APPC[AP_ALARM], cb = a == SC_TODO ? APPC[AP_SCHED] : APPC[AP_TIMER];
+  bool second = scr == b;
+  rrect(WX(44), WY(5), WS(116), WS(24), WS(9), 0xFFFF, 20);
+  rrect(WX(second ? 102 : 44), WY(5), WS(58), WS(24), WS(9), second ? cb : ca);
+  wTextMidC(WB20, la, 73, 5, 24, second ? C_MU : C_DARK);
+  wTextMidC(WB20, lb, 131, 5, 24, second ? C_DARK : C_MU);
+}
+static bool tapSeg(int x, int y) {
+  int a, b; if (!segPair(scr, a, b) || y >= WY(34) || x < WX(44) || x >= WX(160)) return false;
+  int to = x < WX(102) ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
+  return true;
 }
 static bool hitHome(int x, int y) { return y < WY(34) && x < WX(40); }
 static bool hitTuna(int x, int y) { return y < WY(34) && x > WX(200); }
@@ -71,7 +94,9 @@ static char nextAlarm(char *o) {   // web nextAlarm(): soonest enabled alarm tim
   for (int i = 0; i < NV.nal; i++) { if (!NV.al[i].on) continue; int m = atoi(NV.al[i].tm) * 60 + atoi(NV.al[i].tm + 3), d = (m - cur + 1440) % 1440; if (best < 0 || d < best) { best = d; strcpy(o, NV.al[i].tm); } }
   return o[0];
 }
-static const float HX[3] = {34.3f, 97.0f, 159.7f}, HY[3] = {87, 152.3f, 217.6f};   // .happ i (3x3, 46px)
+static const float HX[3] = {34.3f, 97.0f, 159.7f}, HY[3] = {87, 152.3f, 217.6f};   // .happ i (3 columns, 46px)
+// 7 tiles: ทูน่า คุยกัน งาน·นัด / ดื่มน้ำ ปลุก·เวลา วอ / - ตั้งค่า -
+static const int8_t TILE_C[7] = {0, 1, 2, 0, 1, 2, 1}, TILE_R[7] = {0, 0, 0, 1, 1, 1, 2};
 static void drawWHome() {
   blitShell(WS_HOME);
   uint32_t ls = localSec(); char b[64];
@@ -98,15 +123,15 @@ static void drawWHome() {
     bx += text(W16, bits[i].t, bx, by, C_DIM);
   }
   if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
-    float cx = HX[1] + 46 + 6.35f - 8 - 6, cy = HY[2] - 2 + 6;   // walkie tile (index 7): right:8px of the column, top:-2px
+    float cx = HX[2] + 46 + 6.35f - 8 - 6, cy = HY[1] - 2 + 6;   // walkie tile: right:8px of the column, top:-2px
     disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122));
   }
 }
 static void tapWHome(int x, int y) {
-  for (int i = 0; i < 9; i++) if (inR(x, y, HX[i % 3] - 8, HY[i / 3] - 2, 62, 64)) {
+  for (int i = 0; i < 7; i++) if (inR(x, y, HX[TILE_C[i]] - 8, HY[TILE_R[i]] - 2, 62, 64)) {
     pt_beep(880, 30);
-    static const int to[9] = {SC_PET, SC_CHAT, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_WALKIE, SC_SETTINGS};
-    if (to[i] == SC_TODO || to[i] == SC_SCHED || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
+    static const int to[7] = {SC_PET, SC_CHAT, SC_TODO, SC_WATER, SC_ALARM, SC_WALKIE, SC_SETTINGS};
+    if (to[i] == SC_TODO || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
     if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
     listScroll = 0; go(to[i]); return;
   }
@@ -519,6 +544,7 @@ static void wDraw() {
 }
 static void wTap(int x, int y) {
   if (scr != SC_HOME) {
+    if (tapSeg(x, y)) return;
     if (hitHome(x, y)) { go(scr == SC_ALEDIT ? SC_ALARM : SC_HOME); if (scr == SC_ALARM) {} return; }
     if (hitTuna(x, y)) { go(SC_PET); return; }
   }

@@ -16,18 +16,22 @@ await p.evaluate(()=>document.getElementById('bk').textContent='#screen{--k:1!im
 const css=async c=>{await p.evaluate(c=>document.getElementById('bk').textContent='#screen{--k:1!important;border:0!important;border-radius:0!important;width:240px!important;height:284px!important;aspect-ratio:auto!important;max-width:none!important}'+c,c);await p.waitForTimeout(150)};
 const open=async i=>{await p.evaluate(()=>{const h=document.getElementById('ap-home');if(!document.getElementById('app').hidden)h.click()});await p.waitForTimeout(300);
   if(i>=0){await p.evaluate(i=>document.querySelectorAll('#hm-grid .happ')[i].click(),i);await p.waitForTimeout(600)}};
-const shot=async(n,id)=>{const r=await p.evaluate(()=>{const b=document.getElementById('screen').getBoundingClientRect();return [b.x,b.y]});await p.screenshot({path:'bk_'+n+'.png',clip:{x:r[0],y:r[1],width:240,height:284}})};
+const NOTITLE=['todo','sched','alarm','timer_sw','timer_cd'];
+const shot=async(n,id)=>{if(NOTITLE.includes(n))await p.evaluate(()=>document.getElementById('ap-t').style.visibility='hidden');const r=await p.evaluate(()=>{const b=document.getElementById('screen').getBoundingClientRect();return [b.x,b.y]});await p.screenshot({path:'bk_'+n+'.png',clip:{x:r[0],y:r[1],width:240,height:284}});await p.evaluate(()=>document.getElementById('ap-t').style.visibility='')};
 const rects=async sels=>p.evaluate(sels=>{const o={};const base=document.getElementById('screen').getBoundingClientRect();for(const s of sels){o[s]=[...document.querySelectorAll(s)].filter(e=>e.offsetParent).map(e=>{const r=e.getBoundingClientRect();return [+(r.x-base.x).toFixed(1),+(r.y-base.y).toFixed(1),+r.width.toFixed(1),+r.height.toFixed(1)]})}return o},sels);
 const G={};
 // --- shells (data empty except where layout needs it)
 await p.evaluate(u=>window.__appsAdopt(u),sample);
 await open(-1);G.home=await rects(['#hm-time','#hm-date','#hm-sub','.happ i','.happ span']);
-await p.evaluate(()=>{const g=document.getElementById('hm-grid');const b=document.createElement('button');b.className='happ';b.style.setProperty('--c','#aeb7f5');
+await p.evaluate(()=>{const g=document.getElementById('hm-grid');const t=[...g.querySelectorAll('.happ')];
+ t[2].querySelector('span').textContent='งาน·นัด';t[5].querySelector('span').textContent='ปลุก·เวลา';t[3].style.display='none';t[6].style.display='none';
+ const b=document.createElement('button');b.className='happ';b.style.setProperty('--c','#aeb7f5');b.style.gridColumn='2';b.id='hm-set';
  b.innerHTML='<i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></i><span>ตั้งค่า</span>';g.appendChild(b)});
 await css('#hm-time{font-size:40px!important}.hm-grid{grid-template-columns:repeat(3,1fr)!important;gap:3px 4px!important;margin-top:2px!important;padding:0 16px}.happ{gap:2px!important;font-size:11px!important}.happ i{width:46px!important;height:46px!important;border-radius:14px!important}.happ svg{width:25px!important;height:25px!important}');
 G.home9=await rects(['#hm-time','#hm-date','#hm-sub','.happ','.happ i','.happ span','#hm-grid']);
 await p.screenshot({path:'home9_full.png',clip:await p.evaluate(()=>{const b=document.getElementById('screen').getBoundingClientRect();return {x:b.x,y:b.y,width:240,height:284}})});
 await css('#hm-time{font-size:40px!important}.hm-grid{grid-template-columns:repeat(3,1fr)!important;gap:3px 4px!important;margin-top:2px!important;padding:0 16px}.happ{gap:2px!important;font-size:11px!important}.happ i{width:46px!important;height:46px!important;border-radius:14px!important}.happ svg{width:25px!important;height:25px!important}#hm-time,#hm-date,#hm-sub{visibility:hidden}');await shot('home','home');
+await p.evaluate(()=>{const t=[...document.querySelectorAll('#hm-grid .happ')];t.forEach(e=>e.style.display='');t[2].querySelector('span').textContent='งาน';t[5].querySelector('span').textContent='ปลุก';document.getElementById('hm-set').remove()});
 const AP={chat:1,todo:2,sched:3,water:4,alarm:5,timer:6,walkie:7};
 await css('#ap-clk{visibility:hidden}');
 await open(AP.todo);G.todo=await rects(['.arow2','.ack','.atx','.atag','.achip','.amic','.ab ar .ib','.abar .ib','#ap-clk','#ap-t']);
