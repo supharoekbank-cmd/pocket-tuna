@@ -26,19 +26,19 @@ small{color:var(--muted)}
 <body>
 <div class="wrap">
   <h1>🐻 ติดตั้ง Pocket Tuna</h1>
-  <p class="sub">สำหรับบอร์ด Waveshare ESP32-S3-Touch-AMOLED-1.8 · เวอร์ชัน 5.7</p>
+  <p class="sub">สำหรับบอร์ด Waveshare ESP32-S3-Touch-AMOLED-1.8 · เวอร์ชัน 5.7.1</p>
 
   <div class="card">
     <ol>
       <li>เสียบบอร์ดเข้าคอมพิวเตอร์ด้วยสาย <b>USB-C</b> (ต้องเป็นสายที่ส่งข้อมูลได้ ไม่ใช่สายชาร์จอย่างเดียว)</li>
       <li>เปิดหน้านี้ด้วย <b>Chrome</b> หรือ <b>Edge</b> บนคอมพิวเตอร์</li>
       <li>กดปุ่มด้านล่าง → เลือกพอร์ต (มักชื่อ <b>USB JTAG/serial debug unit</b> หรือ <b>COM…</b>) → <b>Connect</b></li>
-      <li>เลือก <b>Install Pocket Tuna</b> → ให้ลบข้อมูลเดิม (Erase) ได้ → รอจนขึ้นว่าเสร็จ ประมาณ 1 นาที</li>
+      <li>เลือก <b>Install Pocket Tuna</b> → รอจนขึ้นว่าเสร็จ ประมาณ 1 นาที (Wi-Fi บัญชี และสัตว์ในบอร์ดยังอยู่ ไม่ต้องตั้งใหม่)</li>
       <li>ถอดสายแล้วเสียบใหม่ หรือกดปุ่ม PWR ค้างเพื่อปิดเปิดเครื่อง</li>
     </ol>
   </div>
 
-  <esp-web-install-button manifest="manifest.json?v=5.7">
+  <esp-web-install-button manifest="manifest.json?v=5.7.1">
     <button slot="activate">ติดตั้งลงบอร์ด</button>
     <span slot="unsupported" class="warn">เบราว์เซอร์นี้ติดตั้งไม่ได้ ใช้ Chrome หรือ Edge บนคอมพิวเตอร์ (iPhone/iPad ใช้ไม่ได้)</span>
     <span slot="not-allowed" class="warn">ต้องเปิดหน้านี้ผ่าน https</span>

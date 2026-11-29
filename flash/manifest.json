@@ -1,15 +1,15 @@
 {
   "name": "Pocket Tuna",
-  "version": "5.7.0",
-  "new_install_prompt_erase": true,
+  "version": "5.7.1",
+  "new_install_prompt_erase": false,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        {
-          "path": "pocket-tuna-5.7.bin",
-          "offset": 0
-        }
+        { "path": "pt571-bootloader.bin", "offset": 0 },
+        { "path": "pt571-partitions.bin", "offset": 32768 },
+        { "path": "pt571-boot_app0.bin", "offset": 57344 },
+        { "path": "pt571-app.bin", "offset": 65536 }
       ]
     }
   ]
