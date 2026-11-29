@@ -22,8 +22,9 @@ void pt_saveK(const char *k, const void *p, int len);
 bool pt_loadK(const char *k, void *p, int len);
 // ---- device settings (saved on the board)
 uint16_t ptFps = 0;   // frames actually sent to the screen per second (device fills it)
-struct Cfg { uint32_t magic; uint8_t vol, bri, offIx, tap, nWt, nRem, nTask, pad; };
-static Cfg CFG = {0x43464731u, 75, 80, 2, 1, 1, 1, 1, 0};
+struct Cfg { uint32_t magic; uint8_t vol, bri, offIx, tap, nWt, nRem, nTask, calLead, calRing, pad[3]; };
+static Cfg CFG = {0x43464732u, 75, 80, 2, 1, 1, 1, 1, 2, 1, {0, 0, 0}};
+static const uint8_t LEAD_M[6] = {0, 5, 10, 15, 30, 60};
 static const uint16_t OFF_S[6] = {15, 30, 60, 120, 300, 0};   // 0 = never
 struct BattInfo { int pct, mv; bool chg, usb, ok; };
 void pt_applyCfg();             // device: apply volume/brightness/timeout
@@ -760,6 +761,7 @@ static void ptBackground() {
 
 struct NetTodo { char id[20]; char t[124]; char tm[6]; char due[11]; uint8_t done; };
 struct NetEv { char id[20]; char t[124]; char d[11]; char tm[6]; };
+struct NetCal { char t[96]; char d[11]; char tm[6]; };   // read-only calendar (Google/Apple .ics via server)
 struct NetAl { char id[20]; char tm[6]; char l[96]; uint8_t on, days; };   // days bit0=Sun..bit6=Sat
 struct Friend { char k[17], u[33], n[41], sp[10], mood[8], h[6], s[6], a[6]; uint8_t dead, liked; uint16_t likes; };
 struct Contact { char u[17], name[33], sp[10]; uint8_t st; uint16_t unread; };
@@ -773,6 +775,7 @@ struct NetView {
   uint32_t syncAt;   // unix seconds of last good sync
   int ntodo; NetTodo todo[24];
   int nev; NetEv ev[24];
+  int ncal; NetCal cal[40]; uint32_t calAt; uint8_t calLinked; char calErr[48];
   int waterCup, waterGoal, waterToday; int wlog[7];   // wlog[6] = today
   int nal; NetAl al[12];
   int nfr; Friend fr[30];
@@ -785,7 +788,7 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.7"
+#define FW_VER "5.8"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
@@ -1211,11 +1214,21 @@ static void remindersCheck() {
   if (NV.acct != 1) return;
   char td[12]; todayStr(td);
   uint32_t ls = localSec(); int now = (ls / 60) % 1440;
-  for (int i = 0; i < NV.nev && CFG.nRem; i++) {
-    NetEv &e = NV.ev[i]; if (strcmp(e.d, td) || !e.tm[0]) continue;
-    int t = atoi(e.tm) * 60 + atoi(e.tm + 3);
-    if (now >= t - 10 && now < t && fireOnce(hashS(e.id, 1))) { char b[96]; snprintf(b, sizeof b, "อีก %d นาที: %s", t - now, e.t); toast(b); pt_beep(988, 120); pt_beep(1319, 160); wantWake = true; }
-    if (now >= t && now < t + 3 && fireOnce(hashS(e.id, 2))) { char b[96]; snprintf(b, sizeof b, "%s %s", e.tm, e.t); startRing(b); }
+  int lead = LEAD_M[CFG.calLead < 6 ? CFG.calLead : 2];
+  for (int i = 0; i < NV.nev + NV.ncal && CFG.nRem; i++) {
+    bool cal = i >= NV.nev; const char *d = cal ? NV.cal[i - NV.nev].d : NV.ev[i].d, *tm = cal ? NV.cal[i - NV.nev].tm : NV.ev[i].tm, *tt = cal ? NV.cal[i - NV.nev].t : NV.ev[i].t;
+    if (strcmp(d, td)) continue;
+    char key[140]; snprintf(key, sizeof key, "%s|%s|%s", d, tm, tt);
+    if (!tm[0]) {   // all-day: once in the morning
+      if (now >= 7 * 60 && now < 7 * 60 + 5 && fireOnce(hashS(key, 5))) { char b[120]; snprintf(b, sizeof b, "วันนี้: %s", tt); toast(b); pt_beep(988, 120); wantWake = true; }
+      continue;
+    }
+    int t = atoi(tm) * 60 + atoi(tm + 3);
+    if (lead && now >= t - lead && now < t && fireOnce(hashS(key, 1))) { char b[120]; snprintf(b, sizeof b, "อีก %d นาที: %s", t - now, tt); toast(b); pt_beep(988, 120); pt_beep(1319, 160); wantWake = true; }
+    if (now >= t && now < t + 3 && fireOnce(hashS(key, 2))) {
+      char b[120]; snprintf(b, sizeof b, "%s %s", tm, tt);
+      if (CFG.calRing) startRing(b); else { toast(b); pt_beep(1319, 160); wantWake = true; }
+    }
   }
   for (int i = 0; i < NV.ntodo && CFG.nTask; i++) {
     NetTodo &t = NV.todo[i]; if (t.done || strcmp(t.due, td) || !t.tm[0]) continue;

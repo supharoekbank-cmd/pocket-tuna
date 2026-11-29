@@ -67,7 +67,7 @@ static int rpc(const char *fn, const String &body, String &out) {
   {
     NetworkClientSecure cli; cli.setInsecure(); cli.setHandshakeTimeout(15);
     HTTPClient http; http.setTimeout(12000); http.setReuse(false);
-    if (http.begin(cli, String(SB_URL) + "/rest/v1/rpc/" + fn)) {
+    if (http.begin(cli, String(SB_URL) + (fn[0] == '/' ? "" : "/rest/v1/rpc/") + fn)) {
       http.addHeader("apikey", SB_KEY); http.addHeader("Content-Type", "application/json");
       code = http.POST(body);
       if (code > 0) out = http.getString();
@@ -163,6 +163,30 @@ static bool applyOps() {
   appsDoc["ts"] = (uint64_t)time(nullptr) * 1000ULL;
   return true;
 }
+static void calClean(char *d, const char *s, size_t n) {   // drop zero-width characters the board font doesn't have
+  char t[200]; size_t k = 0;
+  for (const uint8_t *p = (const uint8_t *)s; *p && k < sizeof t - 1; p++) {
+    if (p[0] == 0xE2 && p[1] == 0x80 && (p[2] >= 0x8B && p[2] <= 0x8F)) { p += 2; continue; }
+    if (p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) { p += 2; continue; }
+    t[k++] = *p;
+  }
+  t[k] = 0; u8cpy(d, t, n);
+}
+static void loadCal() {
+  JsonDocument q; q["user"] = aUser; q["token"] = aTok; String body; serializeJson(q, body);
+  String out; int code = rpc("/functions/v1/cal-sync", body, out);
+  if (code != 200) return;
+  JsonDocument r; if (deserializeJson(r, out) || !(r["ok"] | false)) return;
+  xSemaphoreTake(nvMux, portMAX_DELAY);
+  NVs.calLinked = !(r["none"] | false); NVs.ncal = 0; strlcpy(NVs.calErr, r["err"] | "", sizeof NVs.calErr);
+  for (JsonObject e : r["ev"].as<JsonArray>()) {
+    if (NVs.ncal >= 40) break;
+    NetCal &c = NVs.cal[NVs.ncal++];
+    calClean(c.t, e["t"] | "", sizeof c.t); strlcpy(c.d, e["d"] | "", sizeof c.d); strlcpy(c.tm, e["tm"] | "", sizeof c.tm);
+  }
+  NVs.calAt = time(nullptr); NVs.ver++;
+  xSemaphoreGive(nvMux);
+}
 static bool doSync() {
   if (!aTok.length() || WiFi.status() != WL_CONNECTED) return false;
   NVs.syncing = 1; publish();
@@ -186,6 +210,7 @@ static bool doSync() {
       crumb("buildView"); buildView(); crumb("load");
       String po; int lc = rpc("tama_load", body, po); snprintf(sm, sizeof sm, "apps ok · load %d (%u)", lc, (unsigned)po.length()); setSync(sm);
       if (lc == 200) { xSemaphoreTake(nvMux, portMAX_DELAY); delete petIn; petIn = new String(po); xSemaphoreGive(nvMux); }
+      crumb("cal"); loadCal();
       xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 1; NVs.syncAt = time(nullptr); NVs.ver++; xSemaphoreGive(nvMux);
     } else if (!strcmp(r["err"] | "", "auth")) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 2; NVs.ver++; xSemaphoreGive(nvMux); }
   }

@@ -94,6 +94,14 @@ static char nextAlarm(char *o) {   // web nextAlarm(): soonest enabled alarm tim
   for (int i = 0; i < NV.nal; i++) { if (!NV.al[i].on) continue; int m = atoi(NV.al[i].tm) * 60 + atoi(NV.al[i].tm + 3), d = (m - cur + 1440) % 1440; if (best < 0 || d < best) { best = d; strcpy(o, NV.al[i].tm); } }
   return o[0];
 }
+struct SItem { const char *t, *tm; int ev; };   // ev >= 0: own appointment (deletable), -1: from the linked calendar
+static int schedItems(const char *k, SItem *it, int max) {
+  int n = 0;
+  for (int i = 0; i < NV.nev && n < max; i++) if (!strcmp(NV.ev[i].d, k)) it[n++] = {NV.ev[i].t, NV.ev[i].tm, i};
+  for (int i = 0; i < NV.ncal && n < max; i++) if (!strcmp(NV.cal[i].d, k)) it[n++] = {NV.cal[i].t, NV.cal[i].tm, -1};
+  for (int a = 1; a < n; a++) for (int c = a; c > 0 && strcmp(it[c - 1].tm, it[c].tm) > 0; c--) { SItem t = it[c]; it[c] = it[c - 1]; it[c - 1] = t; }
+  return n;
+}
 static void drawWHome() {
   blitShell(WS_HOME);
   uint32_t ls = localSec(); char b[64];
@@ -118,6 +126,23 @@ static void drawWHome() {
     if (i) bx += gap;
     if (bits[i].ic) { sicon(*bits[i].ic, bx, by + 2); bx += 17; }
     bx += text(W16, bits[i].t, bx, by, C_DIM);
+  }
+  // next appointment (own or from the linked calendar) within 2 days
+  { char best[140] = ""; int bestKey = 1 << 30; char td[12]; dkeyOff(0, td); int nowm = nowMin();
+    for (int off = 0; off <= 1 && !best[0]; off++) {
+      char k[12]; dkeyOff(off, k); SItem it[40]; int n = schedItems(k, it, 40);
+      for (int i = 0; i < n; i++) {
+        int t = it[i].tm[0] ? atoi(it[i].tm) * 60 + atoi(it[i].tm + 3) : -1;
+        if (off == 0 && t >= 0 && t < nowm) continue;
+        int key = off * 1440 + (t < 0 ? 0 : t);
+        if (key < bestKey) { bestKey = key; snprintf(best, sizeof best, "%s%s%s%s", off ? "พรุ่งนี้ " : "", it[i].tm[0] ? it[i].tm : "ทั้งวัน", " ", it[i].t); }
+      }
+    }
+    if (best[0]) {
+      char e[140]; ellip(W18, best, WS(196), e, sizeof e); int w = textW(W18, e) + 17 + WS(4) + WS(20);
+      int x0 = WX(120) - w / 2; rrect(x0, WY(95), w, WS(22), WS(11), 0xFFFF, 20);
+      sicon(SE_CAL, x0 + WS(8), WY(106) - 8); wTextMid(W18, e, x0 + WS(8) + 17 + WS(4), 95, 22, C_SOFT);
+    }
   }
   if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
     float cx = 162 + 64 - 6, cy = 129 + 4;   // unread walkie messages -> dot on the menu button
@@ -242,44 +267,40 @@ static void drawWSched() {
   char k[12], b[96], lb[96], td[12]; dkeyOff(schedOff, k); dkeyOff(0, td);
   int yy, m, d; civil(localDay() + schedOff, yy, m, d); int wd = (weekday() + schedOff % 7 + 7) % 7;
   snprintf(lb, sizeof lb, "%s %d %s", WD[wd], d, MON[m - 1]);
-  // .anl: centred label + "วันนี้" chip (gap 6)
   int lw = textW(W22R, lb), cw = schedOff == 0 ? textW(W16, "วันนี้") + WS(12) : 0, tot = lw + (cw ? cw + WS(6) : 0), x0 = WX(120) - tot / 2;
-  wTextMid(W22R, lb, x0, 40, 40, C_TX);
-  if (cw) { int cx = x0 + lw + WS(6); rrect(cx, WY(51.8f), cw, WS(16.3f), WS(7), APPC[AP_SCHED]); wTextMid(W16, "วันนี้", cx + WS(6), 40, 40, C_DARK); }
-  int ix[24], n = 0;
-  for (int i = 0; i < NV.nev; i++) if (!strcmp(NV.ev[i].d, k)) ix[n++] = i;
-  for (int a = 1; a < n; a++) for (int c = a; c > 0 && strcmp(NV.ev[ix[c - 1]].tm, NV.ev[ix[c]].tm) > 0; c--) { int t = ix[c]; ix[c] = ix[c - 1]; ix[c - 1] = t; }
+  SItem it[40]; int n = schedItems(k, it, 40);
   float L0 = 86, sc = listScroll / 1.5f;
   if (!n) wTextMidC(W20, "ไม่มีนัด", 120, L0 + 16, 19.5f, C_MU);
   char nowS[6]; uint32_t ls = localSec(); snprintf(nowS, 6, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
   for (int i = 0; i < n; i++) {
     float y = L0 + i * L_PITCH - sc; if (y > listBottomCss || y + 40 < L0) continue;
-    NetEv &e = NV.ev[ix[i]]; bool past = strcmp(k, td) < 0 || (!strcmp(k, td) && strcmp(e.tm, nowS) < 0); uint8_t al = past ? 115 : 255;
+    SItem &e = it[i]; bool past = strcmp(k, td) < 0 || (!strcmp(k, td) && e.tm[0] && strcmp(e.tm, nowS) < 0); uint8_t al = past ? 115 : 255;
     rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, past ? 9 : 20);
-    int tx = WX(16); if (e.tm[0]) tx += wTextMid(WB22, e.tm, tx, y, 40, APPC[AP_SCHED], al) + WS(8);
+    int tx = WX(16);
+    if (e.tm[0]) tx += wTextMid(WB22, e.tm, tx, y, 40, APPC[AP_SCHED], al) + WS(8);
+    else tx += wTextMid(W18, "ทั้งวัน", tx, y, 40, APPC[AP_SCHED], al) + WS(8);
     ellip(W21, e.t, WX(184) - tx, b, sizeof b); int ew = wTextMid(W21, b, tx, y, 40, C_TX, al);
     if (past) rect(tx, WY(y + 20) + 1, ew, 2, C_TX, al);
-    mask(MK_TRASH, WX(192 + 16) - 13, WY(y + 20) - 13, C_DIM, al);
+    if (e.ev >= 0) mask(MK_TRASH, WX(192 + 16) - 13, WY(y + 20) - 13, C_DIM, al);
+    else sicon(SE_CAL, WX(208) - 8, WY(y + 20) - 8);
   }
   blitShell(WS_SCHED, 0, (int)lroundf(L0 * 1.5f)); blitShell(WS_SCHED, (int)lroundf(listBottomCss * 1.5f), 426);
-  // redraw the nav label (blitted over) – nav sits above L0
   wTextMid(W22R, lb, x0, 40, 40, C_TX);
   if (cw) { int cx = x0 + lw + WS(6); rrect(cx, WY(51.8f), cw, WS(16.3f), WS(7), APPC[AP_SCHED]); wTextMid(W16, "วันนี้", cx + WS(6), 40, 40, C_DARK); }
   apClock();
 }
-static int schedCount() { char k[12]; dkeyOff(schedOff, k); int n = 0; for (int i = 0; i < NV.nev; i++) if (!strcmp(NV.ev[i].d, k)) n++; return n; }
+static int schedCount() { char k[12]; dkeyOff(schedOff, k); SItem it[40]; return schedItems(k, it, 40); }
 static void tapWSched(int x, int y) {
   if (inR(x, y, 8, 40, 40, 40)) { if (schedOff > -7) schedOff--; listScroll = 0; return; }
-  if (inR(x, y, 192, 40, 40, 40)) { schedOff++; listScroll = 0; return; }
+  if (inR(x, y, 192, 40, 40, 40)) { if (schedOff < 14) schedOff++; listScroll = 0; return; }
   if (inR(x, y, 54, 40, 132, 40)) { schedOff = 0; listScroll = 0; return; }
   if (y >= WY(230)) { if (inR(x, y, 8, 236, 224, 40)) toast("เพิ่มนัดด้วยเสียงในมือถือนะ"); return; }
   if (x < WX(188)) return;
-  char k[12]; dkeyOff(schedOff, k); int ix[24], n = 0;
-  for (int i = 0; i < NV.nev; i++) if (!strcmp(NV.ev[i].d, k)) ix[n++] = i;
-  for (int a = 1; a < n; a++) for (int c = a; c > 0 && strcmp(NV.ev[ix[c - 1]].tm, NV.ev[ix[c]].tm) > 0; c--) { int t = ix[c]; ix[c] = ix[c - 1]; ix[c - 1] = t; }
+  char k[12]; dkeyOff(schedOff, k); SItem it[40]; int n = schedItems(k, it, 40);
   float sc = listScroll / 1.5f;
   for (int i = 0; i < n; i++) { float yy = 86 + i * L_PITCH - sc; if (y >= WY(yy) && y < WY(yy + 40)) {
-    pt_netCmd(NC_EV_DEL, NV.ev[ix[i]].id); for (int j = ix[i]; j < NV.nev - 1; j++) NV.ev[j] = NV.ev[j + 1]; NV.nev--; pt_beep(660, 60); return; } }
+    if (it[i].ev < 0) { toast("นัดจากปฏิทิน แก้ได้ในปฏิทินมือถือ"); return; }
+    int j0 = it[i].ev; pt_netCmd(NC_EV_DEL, NV.ev[j0].id); for (int j = j0; j < NV.nev - 1; j++) NV.ev[j] = NV.ev[j + 1]; NV.nev--; pt_beep(660, 60); return; } }
 }
 
 // ======================= water =======================
@@ -447,14 +468,14 @@ static void tapWTimer(int x, int y) {
 
 // ======================= dispatch =======================
 // ======================= settings (web style) =======================
-enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG };
+enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG, SR_LEAD, SR_CRING, SR_CAL };
 struct SRow { uint8_t k; const char *t; };
 static const SRow SROWS[] = {
   {SR_HEAD, "เสียง"}, {SR_VOL, "ระดับเสียง"}, {SR_TAP, "เสียงเวลาแตะ"},
   {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับเมื่อไม่ได้ใช้"},
-  {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนก่อนนัด"}, {SR_NTASK, "เตือนงานตามเวลา"},
+  {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนนัด"}, {SR_LEAD, "เตือนก่อนถึงเวลา"}, {SR_CRING, "ดังเมื่อถึงเวลานัด"}, {SR_NTASK, "เตือนงานตามเวลา"},
   {SR_HEAD, "การสั่น"}, {SR_VIB, "สั่นเมื่อแจ้งเตือน"},
-  {SR_HEAD, "การเชื่อมต่อ"}, {SR_WIFI, "Wi-Fi"}, {SR_SYNC, "ซิงก์ข้อมูล"},
+  {SR_HEAD, "การเชื่อมต่อ"}, {SR_WIFI, "Wi-Fi"}, {SR_SYNC, "ซิงก์ข้อมูล"}, {SR_CAL, "ปฏิทิน"},
   {SR_HEAD, "แบตเตอรี่"}, {SR_BATT, "แบต"},
   {SR_HEAD, "บัญชี"}, {SR_ACCT, "บัญชี"},
   {SR_HEAD, "ข้อมูลเครื่อง"}, {SR_VER, "เวอร์ชัน"}, {SR_DIAG, "ตรวจระบบ"},
@@ -486,6 +507,11 @@ static void drawWSettings() {
       case SR_BRI: snprintf(b, sizeof b, "%d%%", CFG.bri); pmDraw(y, b); break;
       case SR_OFF: if (OFF_S[CFG.offIx]) { int s = OFF_S[CFG.offIx]; snprintf(b, sizeof b, s < 60 ? "%d วิ" : "%d นาที", s < 60 ? s : s / 60); } else strcpy(b, "ไม่ดับ"); pmDraw(y, b); break;
       case SR_TAP: swDraw(182, y + 8, CFG.tap, RGB(143, 224, 168)); break;
+      case SR_LEAD: { int lm = LEAD_M[CFG.calLead < 6 ? CFG.calLead : 2]; if (lm) snprintf(b, sizeof b, "%d นาที", lm); else strcpy(b, "ไม่เตือน"); pmDraw(y, b); break; }
+      case SR_CRING: swDraw(182, y + 8, CFG.calRing, RGB(143, 224, 168)); break;
+      case SR_CAL:
+        if (!NV.calLinked) strcpy(sb, "ยังไม่เชื่อม · วางลิงก์ในเว็บ ตั้งค่า"); else if (NV.calErr[0]) snprintf(sb, sizeof sb, "อ่านไม่ได้: %s", NV.calErr); else snprintf(sb, sizeof sb, "%d นัดใน 15 วันข้างหน้า", NV.ncal);
+        sub = sb; break;
       case SR_NWT: swDraw(182, y + 8, CFG.nWt, RGB(143, 224, 168)); break;
       case SR_NREM: swDraw(182, y + 8, CFG.nRem, RGB(143, 224, 168)); break;
       case SR_NTASK: swDraw(182, y + 8, CFG.nTask, RGB(143, 224, 168)); break;
@@ -528,6 +554,9 @@ static void tapWSettings(int x, int y) {
       case SR_BRI: if (minus) CFG.bri = CFG.bri > 20 ? CFG.bri - 10 : 10; else if (plus) CFG.bri = CFG.bri + 10 > 100 ? 100 : CFG.bri + 10; else return; cfgSave(); return;
       case SR_OFF: if (minus && CFG.offIx > 0) CFG.offIx--; else if (plus && CFG.offIx < 5) CFG.offIx++; else return; cfgSave(); return;
       case SR_TAP: CFG.tap ^= 1; cfgSave(); return;
+      case SR_LEAD: if (minus && CFG.calLead > 0) CFG.calLead--; else if (plus && CFG.calLead < 5) CFG.calLead++; else return; cfgSave(); return;
+      case SR_CRING: CFG.calRing ^= 1; cfgSave(); return;
+      case SR_CAL: if (NV.acct == 1) { pt_netCmd(NC_SYNC, 0); toast("กำลังอ่านปฏิทิน…"); } else toast("เข้าบัญชีก่อนนะ"); return;
       case SR_NWT: CFG.nWt ^= 1; cfgSave(); return;
       case SR_NREM: CFG.nRem ^= 1; cfgSave(); return;
       case SR_NTASK: CFG.nTask ^= 1; cfgSave(); return;
