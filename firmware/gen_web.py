@@ -104,3 +104,6 @@ for nm, sz, b, ch in FONTS:
     h += font(nm, sz, b, ch, 0.02 if nm.startswith('WD') or nm == 'WB20' else 0.0)
 open(OUT, 'w').write(h)
 print('ok', len(h) // 1024, 'KB source')
+
+import subprocess
+subprocess.run(["python3", "/tmp/claude-0/-home-claude/e4345bc9-e54e-5c9a-bad9-6be3a0ec1dda/scratchpad/esp/zimg.py", "ws"])

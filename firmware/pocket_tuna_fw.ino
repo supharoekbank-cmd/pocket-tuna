@@ -13,6 +13,20 @@
 #define XPOWERS_CHIP_AXP2101
 #include "XPowersLib.h"
 #include "pt_core.h"
+#include "esp_ota_ops.h"
+#include "miniz.h"   // ESP32-S3 ROM inflate (tinfl)
+bool pt_inflate(void *dst, uint32_t dstLen, const void *src, uint32_t srcLen) {
+  size_t n = tinfl_decompress_mem_to_mem(dst, dstLen, src, srcLen, TINFL_FLAG_PARSE_ZLIB_HEADER);
+  return n == dstLen;
+}
+void *pt_bigAlloc(uint32_t n) { return ps_malloc(n); }
+// new firmware stays "on trial" until it has run 30 s; a crash before that makes the bootloader go back
+bool verifyRollbackLater() { return true; }
+static void markGoodBuild() {
+  static bool done = false; if (done || millis() < 30000) return; done = true;
+  const esp_partition_t *p = esp_ota_get_running_partition(); esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(p, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) esp_ota_mark_app_valid_cancel_rollback();
+}
 void audioPlay(int16_t *pcm, uint32_t n);
 extern int16_t *recBuf; extern volatile uint32_t recLen; extern int16_t *volatile playBuf;
 #include "net.h"
@@ -206,7 +220,7 @@ void setup() {
   pinMode(0, INPUT_PULLUP);
   for (int i = 0; i < 5 && !touchOK; i++) { touchOK = TP->begin(); if (!touchOK) delay(300); }
   pmuOK = pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, IIC_SDA, IIC_SCL);
-  if (pmuOK) { pmu.enableBattDetection(); pmu.enableVbusVoltageMeasure(); pmu.enableBattVoltageMeasure(); pmu.enableSystemVoltageMeasure(); }
+  if (pmuOK) { pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ); pmu.clearIrqStatus(); pmu.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ); pmu.enableBattDetection(); pmu.enableVbusVoltageMeasure(); pmu.enableBattVoltageMeasure(); pmu.enableSystemVoltageMeasure(); }
   rtcOK = rtc.begin(Wire, IIC_SDA, IIC_SCL);
   if (rtcOK) {
     RTC_DateTime t = rtc.getDateTime();
@@ -236,8 +250,20 @@ void setup() {
   lastTouch = millis();
 }
 
+static bool locked = false;   // locked with the PWR button: touch does not wake, a button does
+void pt_lockNow() { locked = true; screenSleep(); }
+static void pollPwrKey() {
+  static uint32_t at = 0; if (!pmuOK || millis() - at < 120) return; at = millis();
+  pmu.getIrqStatus();
+  bool shortP = pmu.isPekeyShortPressIrq(); pmu.clearIrqStatus();
+  if (!shortP) return;
+  if (screenOn) { locked = true; screenSleep(); }
+  else { locked = false; screenWake(); lastTouch = millis(); }
+}
 void loop() {
   uint32_t t0 = millis();
+  pollPwrKey(); markGoodBuild();
+  if (otaRebootAt && millis() > otaRebootAt) { pt_save(&P, sizeof(P)); delay(200); ESP.restart(); }
   // keep wall clock synced to the RTC every minute
   static uint32_t lastSync = 0;
   if (rtcOK && t0 - lastSync > 60000) { lastSync = t0; rtcBase = readRtcLocal(); rtcBaseMs = millis(); }
@@ -249,6 +275,7 @@ void loop() {
   int x = 0, y = 0;
   bool down = readTouch(x, y);
   bool boot = digitalRead(0) == LOW;
+  if (down && locked && !screenOn) { delay(120); return; }   // locked: ignore touch
   if (down) {
     if (!screenOn || bright != BRIGHT) {   // first touch only wakes the screen
       if (!wasDown) screenWake();
@@ -260,7 +287,7 @@ void loop() {
     lastTouch = millis();
   }
   static bool bootWas = false;
-  if (boot) { lastTouch = millis(); if (!screenOn || bright != BRIGHT) screenWake(); else if (!bootWas && !ringing) go(SC_HOME); }
+  if (boot) { lastTouch = millis(); locked = false; if (!screenOn || bright != BRIGHT) screenWake(); else if (!bootWas && !ringing) go(SC_HOME); }
   bootWas = boot;
   if (down || wasDown) ptTouch(down, x, y);
   wasDown = down;
@@ -274,7 +301,7 @@ void loop() {
     static uint32_t lastDecay = 0;
     if (t0 - lastDecay > 30000) { lastDecay = t0; decay(); }
     ptBackground();
-    if (wantWake) { wantWake = false; screenWake(); lastTouch = millis(); return; }
+    if (wantWake) { wantWake = false; locked = false; screenWake(); lastTouch = millis(); return; }
     delay(120);
     return;
   }

@@ -6,6 +6,8 @@
 #include <DNSServer.h>
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
+#include <HTTPUpdate.h>
+#define OTA_BASE "https://supharoekbank-cmd.github.io/pocket-tuna/flash/"
 #include <ArduinoJson.h>
 #include "mbedtls/base64.h"
 #include "esp_system.h"
@@ -24,6 +26,7 @@ struct NetCmd { int cmd; char arg[128]; };
 static QueueHandle_t netQ;
 static Preferences np;
 static String wSsid, wPass, aUser, aTok;
+volatile uint32_t otaRebootAt = 0;   // UI saves the pet, then restarts
 static WebServer *web = nullptr;
 static DNSServer *dns = nullptr;
 static String scanOpts;
@@ -420,6 +423,34 @@ static void sendDiag() {
   d["tok"] = aTok.length() > 0; d["sync"] = NVs.dSync;
   String b = "{\"p\":"; serializeJson(d, b); b += "}"; String o; rpc("tama_diag_log", b, o);
 }
+// ---- update over Wi-Fi (firmware published next to the installer, flash/ota.json)
+static int verNum(const char *v) { int a = 0, b = 0, c = 0; sscanf(v, "%d.%d.%d", &a, &b, &c); return a * 10000 + b * 100 + c; }
+static String otaBin; static uint32_t otaLastCheck = 0;
+static void otaSet(int st, const char *msg) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.otaState = st; if (msg) strlcpy(NVs.otaMsg, msg, sizeof NVs.otaMsg); NVs.ver++; xSemaphoreGive(nvMux); }
+static void otaCheck() {
+  otaLastCheck = millis(); otaSet(1, "กำลังเช็คเวอร์ชัน…"); crumb("ota check");
+  NetworkClientSecure cli; cli.setInsecure(); HTTPClient http; http.setTimeout(12000); http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  int code = -1; String out;
+  if (http.begin(cli, String(OTA_BASE) + "ota.json?t=" + String(millis()))) { code = http.GET(); if (code == 200) out = http.getString(); http.end(); }
+  JsonDocument d;
+  if (code != 200 || deserializeJson(d, out)) { char m[48]; snprintf(m, sizeof m, "เช็คไม่ได้ (%d)", code); otaSet(4, m); return; }
+  const char *v = d["version"] | "0"; otaBin = (const char *)(d["bin"] | "");
+  xSemaphoreTake(nvMux, portMAX_DELAY); strlcpy(NVs.otaVer, v, sizeof NVs.otaVer); xSemaphoreGive(nvMux);
+  if (verNum(v) > verNum(FW_VER) && otaBin.length()) { char m[64]; snprintf(m, sizeof m, "มีเวอร์ชันใหม่ %s", v); otaSet(2, m); }
+  else otaSet(5, "เป็นเวอร์ชันล่าสุดแล้ว");
+}
+static void otaRun() {
+  if (!otaBin.length()) { otaCheck(); if (NVs.otaState != 2) return; }
+  otaSet(3, "กำลังดาวน์โหลด…"); crumb("ota run");
+  NetworkClientSecure cli; cli.setInsecure(); cli.setTimeout(20);
+  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  httpUpdate.rebootOnUpdate(false);
+  httpUpdate.onProgress([](int cur, int total) { static int lastPct = -1; int p = total > 0 ? (int)((int64_t)cur * 100 / total) : 0; if (p != lastPct) { lastPct = p; xSemaphoreTake(nvMux, portMAX_DELAY); NVs.otaPct = p; NVs.ver++; xSemaphoreGive(nvMux); } });
+  t_httpUpdate_return r = httpUpdate.update(cli, String(OTA_BASE) + otaBin);
+  if (r == HTTP_UPDATE_OK) { otaSet(3, "เสร็จแล้ว กำลังรีสตาร์ท…"); otaRebootAt = millis() + 2500; return; }
+  char m[64]; snprintf(m, sizeof m, "อัปเดตไม่สำเร็จ: %s", httpUpdate.getLastErrorString().c_str()); otaSet(4, m);
+}
+
 // ---- set up on the board itself (no phone): scan, connect, log in
 static void doScan() {
   xSemaphoreTake(nvMux, portMAX_DELAY); NVs.scanning = 1; NVs.ver++; xSemaphoreGive(nvMux);
@@ -487,6 +518,8 @@ static void netTask(void *) {
       else if (c.cmd == NC_SCAN) doScan();
       else if (c.cmd == NC_WIFI_SET) doWifiSet(c.arg);
       else if (c.cmd == NC_LOGIN) doLogin(c.arg);
+      else if (c.cmd == NC_OTA_CHECK) { if (WiFi.status() == WL_CONNECTED) otaCheck(); else otaSet(4, "ต่อ Wi-Fi ก่อนนะ"); }
+      else if (c.cmd == NC_OTA_RUN) { if (WiFi.status() == WL_CONNECTED) otaRun(); else otaSet(4, "ต่อ Wi-Fi ก่อนนะ"); }
       else if (c.cmd == NC_LOGOUT) { aTok = ""; np.remove("at"); haveDoc = false; xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 0; NVs.ntodo = NVs.nev = 0; NVs.ver++; xSemaphoreGive(nvMux); }
       else if (c.cmd == NC_FRIENDS) { if (WiFi.status() == WL_CONNECTED) loadFriends(); }
       else if (c.cmd == NC_LIKE) { if (WiFi.status() == WL_CONNECTED && aTok.length()) { String o; rpc("tama_like", "{" + authBody() + ",\"p_to\":" + jstr(c.arg) + "}", o); } }
@@ -510,6 +543,7 @@ static void netTask(void *) {
     if (conn && !timeSet && time(nullptr) > 1700000000) { timeSet = true; ntpLocal = time(nullptr) + 7 * 3600; }
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
     if (conn && !diagSent && millis() > 8000) sendDiag();
+    if (conn && timeSet && (!otaLastCheck ? millis() > 20000 : millis() - otaLastCheck > 6UL * 3600000UL) && NVs.otaState != 3) otaCheck();   // look for a new version at start and every 6 h
     if (conn && aTok.length() && (syncReq || millis() - lastSync > 300000)) { syncReq = false; lastSync = millis(); doSync(); }
     if (conn && aTok.length() && millis() - lastInbox > (ptScreenOn ? 15000u : 60000u)) pollInbox();   // walkie: every 15 s, every 60 s with the screen off
     if (conn && aTok.length() && ptScreenOn && millis() - lastContacts > 120000) loadContacts();

@@ -18,6 +18,7 @@ enum { AP_TUNA, AP_CHAT, AP_TODO, AP_SCHED, AP_WATER, AP_ALARM, AP_TIMER, AP_WAL
 static const char *TH_D[7] = {"อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"};
 
 static void blitShell(const uint16_t *img, int y0 = 0, int y1 = 426) {
+  if (!img) return;
   for (int y = y0; y < y1; y++) memcpy(fb + (y + 11) * SW + 4, img + y * 360, 720);
 }
 // text whose CSS line box (font size fs css px, line-height lh) starts at css y `top`
@@ -36,11 +37,13 @@ static void wTextMidC(const Font &f, const char *s, float cx, float boxTop, floa
 // clip a string to a pixel width with an ellipsis (like text-overflow:ellipsis)
 static void ellip(const Font &f, const char *s, int maxW, char *out, int n) {
   strlcpy(out, s, n);
+  { int l = strlen(out); if (l == n - 1) { int k = l; while (k > 0 && ((uint8_t)out[k - 1] & 0xC0) == 0x80) k--;   // never end inside a UTF-8 character
+      if (k > 0 && ((uint8_t)out[k - 1] & 0x80)) { uint8_t c = out[k - 1]; int need = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2; if (l - (k - 1) < need) out[k - 1] = 0; } } }
   if (textW(f, out) <= maxW) return;
   int len = strlen(out);
   while (len > 0) {
     do len--; while (len > 0 && ((uint8_t)out[len] & 0xC0) == 0x80);
-    char t[160]; memcpy(t, out, len); strcpy(t + len, "…");
+    char t[160]; memcpy(t, out, len); strcpy(t + len, "...");
     if (textW(f, t) <= maxW) { strlcpy(out, t, n); return; }
   }
 }
@@ -591,17 +594,17 @@ static void tapKb(int x, int y) {
 }
 
 // ======================= settings (web style) =======================
-enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG, SR_LEAD, SR_CRING, SR_CAL };
+enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG, SR_LEAD, SR_CRING, SR_CAL, SR_OTA, SR_LOCK };
 struct SRow { uint8_t k; const char *t; };
 static const SRow SROWS[] = {
   {SR_HEAD, "เสียง"}, {SR_VOL, "ระดับเสียง"}, {SR_TAP, "เสียงเวลาแตะ"},
-  {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับเมื่อไม่ได้ใช้"},
+  {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับเมื่อไม่ได้ใช้"}, {SR_LOCK, "ล็อกจอเดี๋ยวนี้"},
   {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนนัด"}, {SR_LEAD, "เตือนก่อนถึงเวลา"}, {SR_CRING, "ดังเมื่อถึงเวลานัด"}, {SR_NTASK, "เตือนงานตามเวลา"},
   {SR_HEAD, "การสั่น"}, {SR_VIB, "สั่นเมื่อแจ้งเตือน"},
   {SR_HEAD, "การเชื่อมต่อ"}, {SR_WIFI, "Wi-Fi"}, {SR_SYNC, "ซิงก์ข้อมูล"}, {SR_CAL, "ปฏิทิน"},
   {SR_HEAD, "แบตเตอรี่"}, {SR_BATT, "แบต"},
   {SR_HEAD, "บัญชี"}, {SR_ACCT, "บัญชี"},
-  {SR_HEAD, "ข้อมูลเครื่อง"}, {SR_VER, "เวอร์ชัน"}, {SR_DIAG, "ตรวจระบบ"},
+  {SR_HEAD, "ข้อมูลเครื่อง"}, {SR_VER, "เวอร์ชัน"}, {SR_OTA, "อัปเดตผ่าน Wi-Fi"}, {SR_DIAG, "ตรวจระบบ"},
 };
 #define NSROW (int)(sizeof(SROWS) / sizeof(SROWS[0]))
 static float srY(int i) { float y = L_TOP + 2; for (int k = 0; k < i; k++) y += SROWS[k].k == SR_HEAD ? 22 : L_PITCH; return y; }
@@ -630,6 +633,14 @@ static void drawWSettings() {
       case SR_BRI: snprintf(b, sizeof b, "%d%%", CFG.bri); pmDraw(y, b); break;
       case SR_OFF: if (OFF_S[CFG.offIx]) { int s = OFF_S[CFG.offIx]; snprintf(b, sizeof b, s < 60 ? "%d วิ" : "%d นาที", s < 60 ? s : s / 60); } else strcpy(b, "ไม่ดับ"); pmDraw(y, b); break;
       case SR_TAP: swDraw(182, y + 8, CFG.tap, RGB(143, 224, 168)); break;
+      case SR_OTA:
+        if (NV.otaState == 3) { if (NV.otaPct) snprintf(sb, sizeof sb, "อัปเดต %d%% · ห้ามปิดเครื่อง", NV.otaPct); else strlcpy(sb, NV.otaMsg, sizeof sb); }
+        else if (NV.otaState) strlcpy(sb, NV.otaMsg, sizeof sb); else strcpy(sb, "แตะเพื่อเช็คเวอร์ชันใหม่");
+        sub = sb;
+        if (NV.otaState == 2) { rrect(WX(170), WY(y + 9), WS(56), WS(22), WS(11), APPC[AP_TODO]); wTextMidC(WB20, "อัปเดต", 198, y + 9, 22, C_DARK); }
+        else if (NV.otaState == 3) { rect(WX(16), WY(y + 36), WS(208), 4, RGB(58, 65, 128)); rect(WX(16), WY(y + 36), WS(208) * NV.otaPct / 100, 4, APPC[AP_TODO]); }
+        break;
+      case SR_LOCK: sub = "หรือกดปุ่ม PWR · เปิดด้วยปุ่ม"; textR(W18, "ล็อก ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
       case SR_LEAD: { int lm = LEAD_M[CFG.calLead < 6 ? CFG.calLead : 2]; if (lm) snprintf(b, sizeof b, "%d นาที", lm); else strcpy(b, "ไม่เตือน"); pmDraw(y, b); break; }
       case SR_CRING: swDraw(182, y + 8, CFG.calRing, RGB(143, 224, 168)); break;
       case SR_CAL:
@@ -677,6 +688,8 @@ static void tapWSettings(int x, int y) {
       case SR_BRI: if (minus) CFG.bri = CFG.bri > 20 ? CFG.bri - 10 : 10; else if (plus) CFG.bri = CFG.bri + 10 > 100 ? 100 : CFG.bri + 10; else return; cfgSave(); return;
       case SR_OFF: if (minus && CFG.offIx > 0) CFG.offIx--; else if (plus && CFG.offIx < 5) CFG.offIx++; else return; cfgSave(); return;
       case SR_TAP: CFG.tap ^= 1; cfgSave(); return;
+      case SR_OTA: if (NV.otaState == 3) return; if (NV.otaState == 2) { pt_netCmd(NC_OTA_RUN, 0); NV.otaState = 3; NV.otaPct = 0; strcpy(NV.otaMsg, "เริ่มดาวน์โหลด…"); } else { pt_netCmd(NC_OTA_CHECK, 0); NV.otaState = 1; strcpy(NV.otaMsg, "กำลังเช็คเวอร์ชัน…"); } return;
+      case SR_LOCK: pt_lockNow(); return;
       case SR_LEAD: if (minus && CFG.calLead > 0) CFG.calLead--; else if (plus && CFG.calLead < 5) CFG.calLead++; else return; cfgSave(); return;
       case SR_CRING: CFG.calRing ^= 1; cfgSave(); return;
       case SR_CAL: if (NV.acct == 1) { pt_netCmd(NC_SYNC, 0); toast("กำลังอ่านปฏิทิน…"); } else toast("เข้าบัญชีก่อนนะ"); return;

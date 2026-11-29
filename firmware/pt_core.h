@@ -30,6 +30,7 @@ static const uint16_t OFF_S[6] = {15, 30, 60, 120, 300, 0};   // 0 = never
 struct BattInfo { int pct, mv; bool chg, usb, ok; };
 void pt_applyCfg();             // device: apply volume/brightness/timeout
 void pt_batt(BattInfo &b);      // device: battery from the AXP2101
+void pt_lockNow();              // device: screen off + locked (wake with a button)
 static void cfgLoad() { Cfg c; if (pt_loadK("cfg", &c, sizeof c) && c.magic == CFG.magic) CFG = c; pt_applyCfg(); }
 static void cfgSave() { pt_saveK("cfg", &CFG, sizeof CFG); pt_applyCfg(); }
 void pt_beep(int f, int ms);
@@ -175,7 +176,7 @@ static inline int DY(float y) { return 11 + (int)(y * 1.5f); }
 
 // ---------- data: scenes
 struct Rect4 { int16_t x0, y0, x1, y1; };
-struct Scene { const char *name; const uint16_t *bg; int16_t wy0, wy1; Rect4 fp[6]; uint8_t nfp; Rect4 win; int16_t lampX, lampY; };
+struct Scene { const char *name; uint8_t bgi; int16_t wy0, wy1; Rect4 fp[6]; uint8_t nfp; Rect4 win; int16_t lampX, lampY; };
 static const Scene SCENES[] = {
   {"ห้องนอนสดใส", BG_RPG, 192, 250, {{78, 108, 158, 205}, {10, 176, 44, 264}, {160, 112, 224, 186}, {200, 212, 230, 264}}, 4, {97, 68, 137, 103}, 32, 183},
   {"ห้องนั่งเล่น", BG_LIVING, 150, 250, {{0, 112, 46, 220}, {0, 222, 34, 284}, {86, 222, 151, 266}, {202, 193, 240, 284}, {206, 123, 240, 195}}, 5, {90, 52, 148, 100}, 130, 73},
@@ -633,7 +634,7 @@ static void makeThumbs() {
   for (int s = 0; s < NSCENE; s++) {
     if (!thumbs[s]) thumbs[s] = (uint16_t *)malloc(120 * 142 * 2);
     if (!thumbs[s]) continue;
-    for (int y = 0; y < 142; y++) for (int x = 0; x < 120; x++) thumbs[s][y * 120 + x] = SCENES[s].bg[(y * 3) * BG_W + x * 3];
+    for (int y = 0; y < 142; y++) for (int x = 0; x < 120; x++) thumbs[s][y * 120 + x] = bgPtr(SCENES[s].bgi)[(y * 3) * BG_W + x * 3];
   }
 }
 static void drawScenes() {
@@ -778,6 +779,7 @@ struct NetView {
   int ntodo; NetTodo todo[24];
   int nev; NetEv ev[24];
   int nap; NetAP ap[16]; uint8_t scanning, setupBusy;
+  uint8_t otaState, otaPct; char otaVer[12], otaMsg[64];   // otaState: 0 idle 1 checking 2 new version 3 updating 4 failed 5 up to date
   int ncal; NetCal cal[40]; uint32_t calAt; uint8_t calLinked; char calErr[48];
   int waterCup, waterGoal, waterToday; int wlog[7];   // wlog[6] = today
   int nal; NetAl al[12];
@@ -791,11 +793,11 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.9"
+#define FW_VER "6.0"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
-       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL, NC_SCAN, NC_WIFI_SET, NC_LOGIN };
+       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL, NC_SCAN, NC_WIFI_SET, NC_LOGIN, NC_OTA_CHECK, NC_OTA_RUN };
 #define NC_IS_OP(c) ((c) == NC_TODO || (c) == NC_WATER || ((c) >= NC_TODO_CLR && (c) <= NC_EV_DEL))
 void pt_netCmd(int cmd, const char *arg);
 
@@ -1465,7 +1467,7 @@ static void ptFrame() {
   memset(fb, 0, SW * SH * 2);
   if (wOwns(scr)) wDraw();
   else if (scr == SC_PET) {
-    for (int y = 0; y < BG_H; y++) memcpy(fb + (y + 11) * SW + 4, s.bg + y * BG_W, BG_W * 2);
+    { const uint16_t *bg = bgPtr(s.bgi); if (bg) for (int y = 0; y < BG_H; y++) memcpy(fb + (y + 11) * SW + 4, bg + y * BG_W, BG_W * 2); }
     if (P.clean < 40 && !P.sleeping) { const Icon &pp = *EMOJI[EMO_POOP]; iconHalf(pp, DX(s.fp[0].x1 + 18), DY(s.wy1) - pp.h / 2); }
     drawPet(); drawEffects(); drawOverlays(); drawHUD();
     if (P.dead) drawDead(); else { drawStrip(); drawFAB(); }
