@@ -784,7 +784,7 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.4"
+#define FW_VER "5.5"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,

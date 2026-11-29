@@ -99,7 +99,7 @@ def font(name, size, bold, chars, track=0.0):
 DIG = list('0123456789:.- ')
 FONTS = [('W15', 15, 0, ALL), ('W16', 16, 0, ALL), ('W18', 18, 0, ALL), ('W20', 20, 0, ALL), ('W21', 21, 0, ALL),
          ('W22R', 22, 0, ALL), ('W25', 25, 0, ALL), ('WB18', 18, 1, ALL), ('WB20', 20, 1, ALL), ('WB21', 21, 1, ALL), ('WB22', 22, 1, ALL), ('WB25', 25, 1, ALL),
-         ('WD24', 24, 1, DIG), ('WD39', 39, 1, DIG), ('WD51', 51, 1, DIG), ('WD66', 66, 1, DIG), ('WD69', 69, 1, DIG), ('WD75', 75, 1, DIG)]
+         ('WD24', 24, 1, DIG), ('WD39', 39, 1, DIG), ('WD51', 51, 1, DIG), ('WD66', 66, 1, DIG), ('WD60', 60, 1, DIG), ('WD69', 69, 1, DIG), ('WD75', 75, 1, DIG)]
 for nm, sz, b, ch in FONTS:
     h += font(nm, sz, b, ch, 0.02 if nm.startswith('WD') or nm == 'WB20' else 0.0)
 open(OUT, 'w').write(h)

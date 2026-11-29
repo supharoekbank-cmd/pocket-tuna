@@ -71,17 +71,17 @@ static char nextAlarm(char *o) {   // web nextAlarm(): soonest enabled alarm tim
   for (int i = 0; i < NV.nal; i++) { if (!NV.al[i].on) continue; int m = atoi(NV.al[i].tm) * 60 + atoi(NV.al[i].tm + 3), d = (m - cur + 1440) % 1440; if (best < 0 || d < best) { best = d; strcpy(o, NV.al[i].tm); } }
   return o[0];
 }
-static const float HX[5] = {12.2f, 55.6f, 99.0f, 142.4f, 185.8f}, HY[2] = {111, 188.9f};   // .happ i (5 columns, 42px)
+static const float HX[3] = {34.3f, 97.0f, 159.7f}, HY[3] = {87, 152.3f, 217.6f};   // .happ i (3x3, 46px)
 static void drawWHome() {
   blitShell(WS_HOME);
   uint32_t ls = localSec(); char b[64];
   snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
-  int w = textW(WD75, b), x = WX(120) - w / 2, y = WY(8) + (int)lroundf((75 - 1.511f * 75) / 2);
-  text(WD75, b, x, y + 4, RGB(255, 159, 189), 85);   // text-shadow 0 3px 0 #ff9fbd55
-  text(WD75, b, x, y, 0xFFFF);
+  int w = textW(WD60, b), x = WX(120) - w / 2, y = WY(8) + (int)lroundf((60 - 1.511f * 60) / 2);
+  text(WD60, b, x, y + 4, RGB(255, 159, 189), 85);   // text-shadow 0 3px 0 #ff9fbd55
+  text(WD60, b, x, y, 0xFFFF);
   int yy, m, d; civil(localDay(), yy, m, d);
   snprintf(b, sizeof b, "%s %d %s", WD[weekday()], d, MON[m - 1]);
-  wTextMidC(W18, b, 120, 62, 12, C_MU);
+  wTextMidC(W18, b, 120, 52, 12, C_MU);
   // status line: ✓open  💧x.xล.  ⏰hh:mm  📻n
   int open = 0; for (int i = 0; i < NV.ntodo; i++) if (!NV.todo[i].done) open++;
   struct Bit { const SIcon *ic; char t[16]; } bits[4]; int nb = 0;
@@ -91,19 +91,19 @@ static void drawWHome() {
   if (NV.wtUnread) { bits[nb].ic = &SE_RADIO; snprintf(bits[nb].t, 16, "%d", NV.wtUnread); nb++; }
   int tw = 0, gap = textW(W16, "  ");
   for (int i = 0; i < nb; i++) tw += (bits[i].ic ? 17 : 0) + textW(W16, bits[i].t) + (i ? gap : 0);
-  int bx = WX(120) - tw / 2, by = WY(76 + 5.5f) - 12;
+  int bx = WX(120) - tw / 2, by = WY(66 + 5.5f) - 12;
   for (int i = 0; i < nb; i++) {
     if (i) bx += gap;
     if (bits[i].ic) { sicon(*bits[i].ic, bx, by + 2); bx += 17; }
     bx += text(W16, bits[i].t, bx, by, C_DIM);
   }
   if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
-    float cx = HX[2] + 42 + 0.1f - 8 - 6, cy = HY[1] - 2 + 6;   // walkie tile (index 7): right:8px of the column, top:-2px
+    float cx = HX[1] + 46 + 6.35f - 8 - 6, cy = HY[2] - 2 + 6;   // walkie tile (index 7): right:8px of the column, top:-2px
     disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122));
   }
 }
 static void tapWHome(int x, int y) {
-  for (int i = 0; i < 9; i++) if (inR(x, y, HX[i % 5] - 1, HY[i / 5] - 4, 44, 64)) {
+  for (int i = 0; i < 9; i++) if (inR(x, y, HX[i % 3] - 8, HY[i / 3] - 2, 62, 64)) {
     pt_beep(880, 30);
     static const int to[9] = {SC_PET, SC_CHAT, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_WALKIE, SC_SETTINGS};
     if (to[i] == SC_TODO || to[i] == SC_SCHED || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
