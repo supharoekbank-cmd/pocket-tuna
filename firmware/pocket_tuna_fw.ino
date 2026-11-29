@@ -167,6 +167,25 @@ static bool readTouch(int &x, int &y) {
   return true;
 }
 
+// send only the rows that changed since the last frame (QSPI at 40 MHz needs ~16 ms for a full screen)
+static uint16_t *prevFb = nullptr; static bool fullNext = true;
+static void flushChanged() {
+  static uint32_t fpsT = 0; static uint16_t fpsN = 0;
+  if (!prevFb) { cv->flush(); return; }
+  int y0 = -1, y1 = -1;
+  if (fullNext) { y0 = 0; y1 = SH - 1; fullNext = false; }
+  else {
+    for (int y = 0; y < SH; y++) if (memcmp(fb + y * SW, prevFb + y * SW, SW * 2)) { y0 = y; break; }
+    if (y0 >= 0) for (int y = SH - 1; y >= y0; y--) if (memcmp(fb + y * SW, prevFb + y * SW, SW * 2)) { y1 = y; break; }
+  }
+  if (y0 >= 0) {
+    y0 &= ~1; y1 |= 1; if (y1 >= SH) y1 = SH - 1;   // the panel wants even start / odd end rows
+    gfx->draw16bitRGBBitmap(0, y0, fb + y0 * SW, SW, y1 - y0 + 1);
+    memcpy(prevFb + y0 * SW, fb + y0 * SW, (y1 - y0 + 1) * SW * 2);
+    fpsN++;
+  }
+  if (millis() - fpsT >= 1000) { ptFps = fpsN; fpsN = 0; fpsT = millis(); }
+}
 void setup() {
   Serial.begin(115200);
   Wire.begin(IIC_SDA, IIC_SCL);
@@ -197,6 +216,7 @@ void setup() {
   cv = new Arduino_Canvas(SW, SH, gfx);
   cv->begin(GFX_SKIP_OUTPUT_BEGIN);
   fb = cv->getFramebuffer();
+  prevFb = (uint16_t *)ps_malloc(SW * SH * 2);
 
   memset(fb, 0, SW * SH * 2);
   sprite(BEAR_S, SPR_W, SPR_H, (SW - SPR_W) / 2, 170, false);
@@ -254,7 +274,7 @@ void loop() {
   if (ringing) lastTouch = millis();
   snprintf(bcUi, sizeof bcUi, "ui scr%d", (int)scr);
   ptFrame();
-  cv->flush();
+  flushChanged();
   uint32_t el = millis() - t0;
-  if (el < 33) delay(33 - el);
+  if (el < 16) delay(16 - el);   // up to ~60 fps
 }

@@ -21,6 +21,7 @@ bool pt_load(void *p, int len);
 void pt_saveK(const char *k, const void *p, int len);
 bool pt_loadK(const char *k, void *p, int len);
 // ---- device settings (saved on the board)
+uint16_t ptFps = 0;   // frames actually sent to the screen per second (device fills it)
 struct Cfg { uint32_t magic; uint8_t vol, bri, offIx, tap, nWt, nRem, nTask, pad; };
 static Cfg CFG = {0x43464731u, 75, 80, 2, 1, 1, 1, 1, 0};
 static const uint16_t OFF_S[6] = {15, 30, 60, 120, 300, 0};   // 0 = never
@@ -376,7 +377,7 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
@@ -784,7 +785,7 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.6"
+#define FW_VER "5.7"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
@@ -1534,7 +1535,7 @@ static void ptTap(int x, int y) {
     if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
     go(to[i]); return;
   }
-  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_WTCHAT ? SC_WALKIE : (scr == SC_GAMES || scr == SC_FRIENDS) ? SC_MENU : scr == SC_PORTAL ? SC_SETTINGS : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
+  if (hitBack(x, y)) { if (scr == SC_PORTAL) { pt_netCmd(NC_PORTAL_STOP, 0); go(SC_SETTINGS); return; } go(scr == SC_ITEMS ? SC_CATS : scr == SC_WTCHAT ? SC_WALKIE : (scr == SC_GAMES || scr == SC_FRIENDS) ? SC_APPS : scr == SC_PORTAL ? SC_SETTINGS : (scr >= SC_HOME) ? SC_HOME : SC_MENU); return; }
   if (scr == SC_SETTINGS) { tapSettings(x, y); return; }
   if (scr == SC_PORTAL || scr == SC_SCHED) return;
   if (scr == SC_FRIENDS) { tapFriends(x, y); return; }
@@ -1584,6 +1585,11 @@ static void ptTouch(bool down, int x, int y) {
       holdFired = true; newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("เริ่มเลี้ยงตัวใหม่แล้ว"); go(SC_PET);
     }
     lastY = y;
+  }
+  static int lastX = 0; if (down) lastX = x;
+  if (!down && was && !dragging && !holdFired && (scr == SC_HOME || scr == SC_APPS)) {
+    int dx = lastX - downX, dy = lastY - downY;
+    if (abs(dx) > 60 && abs(dx) > abs(dy) * 2) { if (dx < 0 && scr == SC_HOME) go(SC_APPS); else if (dx > 0 && scr == SC_APPS) go(SC_HOME); was = down; return; }
   }
   if (!down && was && !dragging && !holdFired) ptTap(downX, downY);
   was = down;

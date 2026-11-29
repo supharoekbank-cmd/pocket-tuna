@@ -94,19 +94,16 @@ static char nextAlarm(char *o) {   // web nextAlarm(): soonest enabled alarm tim
   for (int i = 0; i < NV.nal; i++) { if (!NV.al[i].on) continue; int m = atoi(NV.al[i].tm) * 60 + atoi(NV.al[i].tm + 3), d = (m - cur + 1440) % 1440; if (best < 0 || d < best) { best = d; strcpy(o, NV.al[i].tm); } }
   return o[0];
 }
-static const float HX[3] = {34.3f, 97.0f, 159.7f}, HY[3] = {87, 152.3f, 217.6f};   // .happ i (3 columns, 46px)
-// 7 tiles: ทูน่า คุยกัน งาน·นัด / ดื่มน้ำ ปลุก·เวลา วอ / - ตั้งค่า -
-static const int8_t TILE_C[7] = {0, 1, 2, 0, 1, 2, 1}, TILE_R[7] = {0, 0, 0, 1, 1, 1, 2};
 static void drawWHome() {
   blitShell(WS_HOME);
   uint32_t ls = localSec(); char b[64];
   snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
-  int w = textW(WD60, b), x = WX(120) - w / 2, y = WY(8) + (int)lroundf((60 - 1.511f * 60) / 2);
-  text(WD60, b, x, y + 4, RGB(255, 159, 189), 85);   // text-shadow 0 3px 0 #ff9fbd55
-  text(WD60, b, x, y, 0xFFFF);
+  int w = textW(WD75, b), x = WX(120) - w / 2, y = WY(8) + (int)lroundf((75 - 1.511f * 75) / 2);
+  text(WD75, b, x, y + 4, RGB(255, 159, 189), 85);   // text-shadow 0 3px 0 #ff9fbd55
+  text(WD75, b, x, y, 0xFFFF);
   int yy, m, d; civil(localDay(), yy, m, d);
   snprintf(b, sizeof b, "%s %d %s", WD[weekday()], d, MON[m - 1]);
-  wTextMidC(W18, b, 120, 52, 12, C_MU);
+  wTextMidC(W18, b, 120, 62, 12, C_MU);
   // status line: ✓open  💧x.xล.  ⏰hh:mm  📻n
   int open = 0; for (int i = 0; i < NV.ntodo; i++) if (!NV.todo[i].done) open++;
   struct Bit { const SIcon *ic; char t[16]; } bits[4]; int nb = 0;
@@ -116,24 +113,41 @@ static void drawWHome() {
   if (NV.wtUnread) { bits[nb].ic = &SE_RADIO; snprintf(bits[nb].t, 16, "%d", NV.wtUnread); nb++; }
   int tw = 0, gap = textW(W16, "  ");
   for (int i = 0; i < nb; i++) tw += (bits[i].ic ? 17 : 0) + textW(W16, bits[i].t) + (i ? gap : 0);
-  int bx = WX(120) - tw / 2, by = WY(66 + 5.5f) - 12;
+  int bx = WX(120) - tw / 2, by = WY(76 + 5.5f) - 12;
   for (int i = 0; i < nb; i++) {
     if (i) bx += gap;
     if (bits[i].ic) { sicon(*bits[i].ic, bx, by + 2); bx += 17; }
     bx += text(W16, bits[i].t, bx, by, C_DIM);
   }
   if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
-    float cx = HX[2] + 46 + 6.35f - 8 - 6, cy = HY[1] - 2 + 6;   // walkie tile: right:8px of the column, top:-2px
+    float cx = 162 + 64 - 6, cy = 129 + 4;   // unread walkie messages -> dot on the menu button
     disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122));
   }
 }
+// page 1: ทูน่า · งาน·นัด · เมนู   (big buttons, .happ i 64px at y 129)
 static void tapWHome(int x, int y) {
-  for (int i = 0; i < 7; i++) if (inR(x, y, HX[TILE_C[i]] - 8, HY[TILE_R[i]] - 2, 62, 64)) {
-    pt_beep(880, 30);
-    static const int to[7] = {SC_PET, SC_CHAT, SC_TODO, SC_WATER, SC_ALARM, SC_WALKIE, SC_SETTINGS};
+  static const float BX[3] = {14, 88, 162};
+  for (int i = 0; i < 3; i++) if (inR(x, y, BX[i] - 2, 125, 68, 96)) {
+    pt_beep(880, 30); listScroll = 0;
+    if (i == 0) go(SC_PET); else if (i == 1) { pt_netCmd(NC_SYNC, 0); go(SC_TODO); } else go(SC_APPS);
+    return;
+  }
+}
+// page 2: menu 3x3 (.happ i 54px)
+static const float MX[3] = {23, 93, 163}, MY[3] = {48, 127.3f, 206.5f};
+static void drawWApps() {
+  blitShell(WS_MENU);
+  if (NV.wtUnread) { float cx = MX[2] + 54 - 4, cy = MY[1] + 3; disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122)); }
+  apClock();
+}
+static void tapWApps(int x, int y) {
+  for (int i = 0; i < 9; i++) if (inR(x, y, MX[i % 3] - 8, MY[i / 3] - 3, 70, 76)) {
+    pt_beep(880, 30); listScroll = 0;
+    static const int to[9] = {SC_PET, SC_CHAT, SC_TODO, SC_WATER, SC_ALARM, SC_WALKIE, SC_GAMES, SC_FRIENDS, SC_SETTINGS};
     if (to[i] == SC_TODO || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
     if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
-    listScroll = 0; go(to[i]); return;
+    if (to[i] == SC_FRIENDS) pt_netCmd(NC_FRIENDS, 0);
+    go(to[i]); return;
   }
 }
 
@@ -494,7 +508,7 @@ static void drawWSettings() {
         if (NV.acct == 1) { snprintf(sb, sizeof sb, "%s · เชื่อมกับมือถือแล้ว", NV.user); textR(W18, acctConfirm ? "แตะอีกครั้ง" : "ออก ›", WX(224), WY(y + 20) - 14, acctConfirm ? RGB(255, 125, 99) : APPC[AP_TUNA]); }
         else { strcpy(sb, NV.acct == 2 ? "PIN ไม่ถูก ลองใหม่" : "ยังไม่ได้เข้าบัญชี"); textR(W18, "เข้า ›", WX(224), WY(y + 20) - 14, APPC[AP_TUNA]); }
         sub = sb; break;
-      case SR_VER: snprintf(sb, sizeof sb, "Pocket Tuna %s · บูตครั้งที่ %u", FW_VER, (unsigned)NV.dBootN); sub = sb; break;
+      case SR_VER: snprintf(sb, sizeof sb, "Pocket Tuna %s · %u fps · บูต %u", FW_VER, (unsigned)ptFps, (unsigned)NV.dBootN); sub = sb; break;
       case SR_DIAG: sub = "Wi-Fi · เซิร์ฟเวอร์ · หน่วยความจำ"; textR(W18, "ดู ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
     }
     if (sub) { wText(W21, r.t, 16, y + 3, 14, 1.3f, C_TX, al); char e[96]; ellip(W16, sub, WS(r.k == SR_BATT ? 130 : 150), e, sizeof e); wText(W16, e, 16, y + 22, 11, 1.3f, C_MU, al); }
@@ -530,7 +544,7 @@ static void tapWSettings(int x, int y) {
   }
 }
 
-static bool wOwns(int s) { return (s == SC_SETTINGS && !showDiag) || s == SC_HOME || s == SC_TODO || s == SC_SCHED || s == SC_WATER || s == SC_ALARM || s == SC_ALEDIT || s == SC_TIMER || s == SC_CHAT; }
+static bool wOwns(int s) { return (s == SC_SETTINGS && !showDiag) || s == SC_HOME || s == SC_APPS || s == SC_TODO || s == SC_SCHED || s == SC_WATER || s == SC_ALARM || s == SC_ALEDIT || s == SC_TIMER || s == SC_CHAT; }
 static void drawWChat() {
   blitShell(WS_CHAT);
   emptyMsg("คุยกับสัตว์ด้วยเสียง\nยังทำบนบอร์ดไม่เสร็จ\nใช้ในมือถือไปก่อนนะ", 110);
@@ -539,7 +553,7 @@ static void drawWChat() {
 static void wDraw() {
   switch (scr) {
     case SC_HOME: drawWHome(); break; case SC_TODO: drawWTodo(); break; case SC_SCHED: drawWSched(); break; case SC_WATER: drawWWater(); break;
-    case SC_ALARM: drawWAlarm(); break; case SC_ALEDIT: drawWAlEdit(); break; case SC_TIMER: drawWTimer(); break; case SC_CHAT: drawWChat(); break; case SC_SETTINGS: drawWSettings(); break;
+    case SC_ALARM: drawWAlarm(); break; case SC_ALEDIT: drawWAlEdit(); break; case SC_TIMER: drawWTimer(); break; case SC_CHAT: drawWChat(); break; case SC_SETTINGS: drawWSettings(); break; case SC_APPS: drawWApps(); break;
   }
 }
 static void wTap(int x, int y) {
@@ -550,7 +564,7 @@ static void wTap(int x, int y) {
   }
   switch (scr) {
     case SC_HOME: tapWHome(x, y); break; case SC_TODO: tapWTodo(x, y); break; case SC_SCHED: tapWSched(x, y); break; case SC_WATER: tapWWater(x, y); break;
-    case SC_ALARM: tapWAlarm(x, y); break; case SC_ALEDIT: tapWAlEdit(x, y); break; case SC_TIMER: tapWTimer(x, y); break; case SC_SETTINGS: tapWSettings(x, y); break;
+    case SC_ALARM: tapWAlarm(x, y); break; case SC_ALEDIT: tapWAlEdit(x, y); break; case SC_TIMER: tapWTimer(x, y); break; case SC_SETTINGS: tapWSettings(x, y); break; case SC_APPS: tapWApps(x, y); break;
   }
 }
 static float wMax() {
