@@ -86,9 +86,12 @@ static void audioTask(void *) {
       int16_t *p = playBuf; uint32_t n = playLen, i = 0;
       while (i < n && !recOn) { int k = 0; for (; k < 256 && i < n; k++, i++) { buf[2 * k] = p[i]; buf[2 * k + 1] = p[i]; } i2s.write((uint8_t *)buf, k * 4); }
       free(p); playBuf = nullptr;
+      memset(buf, 0, sizeof(buf)); i2s.write((uint8_t *)buf, 64 * 4); delay(60); digitalWrite(PA, LOW);
       continue;
     }
-    if (xQueueReceive(toneQ, &t, pdMS_TO_TICKS(20)) != pdTRUE) continue;
+    static uint32_t lastSnd = 0;
+    if (xQueueReceive(toneQ, &t, pdMS_TO_TICKS(20)) != pdTRUE) { if (lastSnd && millis() - lastSnd > 400) { digitalWrite(PA, LOW); lastSnd = 0; } continue; }
+    lastSnd = millis();
     digitalWrite(PA, HIGH);
     int total = 16000 * t.ms / 1000, n = 0; float ph = 0, inc = 2 * 3.14159f * t.f / 16000.0f;
     while (n < total) {
@@ -101,11 +104,12 @@ static void audioTask(void *) {
       i2s.write((uint8_t *)buf, k * 4);
     }
     memset(buf, 0, sizeof(buf)); i2s.write((uint8_t *)buf, 64 * 4);
+    lastSnd = millis();
   }
 }
 static es8311_handle_t es = nullptr;
 static void audioInit() {
-  pinMode(PA, OUTPUT); digitalWrite(PA, HIGH);
+  pinMode(PA, OUTPUT); digitalWrite(PA, LOW);   // speaker amp only on while sound plays
   i2s.setPins(BCLKPIN, WSPIN, DIPIN, DOPIN, MCLKPIN);
   if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return;
   es = es8311_create(0, ES8311_ADDRRES_0);
@@ -186,7 +190,11 @@ static void flushChanged() {
   }
   if (millis() - fpsT >= 1000) { ptFps = fpsN; fpsN = 0; fpsT = millis(); }
 }
+// panel to sleep mode while the screen is off (brightness 0 alone keeps the panel driver running)
+static void screenSleep() { screenOn = false; ptScreenOn = false; setBright(0); gfx->displayOff(); pt_save(&P, sizeof(P)); }
+static void screenWake() { if (!screenOn) { gfx->displayOn(); fullNext = true; } screenOn = true; ptScreenOn = true; setBright(BRIGHT); }
 void setup() {
+  setCpuFrequencyMhz(160);   // plenty for this UI, ~20% less power than 240
   Serial.begin(115200);
   Wire.begin(IIC_SDA, IIC_SCL);
   if (expander.begin(0x20)) {
@@ -243,7 +251,7 @@ void loop() {
   bool boot = digitalRead(0) == LOW;
   if (down) {
     if (!screenOn || bright != BRIGHT) {   // first touch only wakes the screen
-      if (!wasDown) { screenOn = true; setBright(BRIGHT); }
+      if (!wasDown) screenWake();
       lastTouch = millis();
       wasDown = true;
       delay(30);
@@ -252,22 +260,22 @@ void loop() {
     lastTouch = millis();
   }
   static bool bootWas = false;
-  if (boot) { lastTouch = millis(); if (!screenOn || bright != BRIGHT) { screenOn = true; setBright(BRIGHT); } else if (!bootWas && !ringing) go(SC_HOME); }
+  if (boot) { lastTouch = millis(); if (!screenOn || bright != BRIGHT) screenWake(); else if (!bootWas && !ringing) go(SC_HOME); }
   bootWas = boot;
   if (down || wasDown) ptTouch(down, x, y);
   wasDown = down;
 
   if (screenOn) {
     uint32_t idle = millis() - lastTouch;
-    if (idle > OFF_MS) { screenOn = false; setBright(0); pt_save(&P, sizeof(P)); }
+    if (idle > OFF_MS) screenSleep();
     else if (idle > DIM_MS && bright == BRIGHT) setBright(40);
   }
   if (!screenOn) {   // keep the pet alive while the screen is off
     static uint32_t lastDecay = 0;
     if (t0 - lastDecay > 30000) { lastDecay = t0; decay(); }
     ptBackground();
-    if (wantWake) { wantWake = false; screenOn = true; setBright(BRIGHT); lastTouch = millis(); return; }
-    delay(60);
+    if (wantWake) { wantWake = false; screenWake(); lastTouch = millis(); return; }
+    delay(120);
     return;
   }
   if (wantWake) { wantWake = false; if (bright != BRIGHT) setBright(BRIGHT); lastTouch = millis(); }
@@ -275,6 +283,8 @@ void loop() {
   snprintf(bcUi, sizeof bcUi, "ui scr%d", (int)scr);
   ptFrame();
   flushChanged();
+  // frame pacing: 60 fps while touching/scrolling, ~30 fps while something animates, 4 fps on still screens
+  uint32_t target = (down || millis() - lastTouch < 1500) ? 16 : ptFrameMs();
   uint32_t el = millis() - t0;
-  if (el < 16) delay(16 - el);   // up to ~60 fps
+  if (el < target) delay(target - el);
 }

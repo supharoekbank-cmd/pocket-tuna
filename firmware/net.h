@@ -20,7 +20,7 @@ static void crumb(const char *s) { strlcpy(bcNet, s, sizeof bcNet); }
 static NetView NVs;                 // staging copy owned by the net task
 static SemaphoreHandle_t nvMux;
 static volatile uint32_t ntpLocal = 0;   // set when NTP gives a time (local seconds)
-struct NetCmd { int cmd; char arg[64]; };
+struct NetCmd { int cmd; char arg[128]; };
 static QueueHandle_t netQ;
 static Preferences np;
 static String wSsid, wPass, aUser, aTok;
@@ -420,6 +420,49 @@ static void sendDiag() {
   d["tok"] = aTok.length() > 0; d["sync"] = NVs.dSync;
   String b = "{\"p\":"; serializeJson(d, b); b += "}"; String o; rpc("tama_diag_log", b, o);
 }
+// ---- set up on the board itself (no phone): scan, connect, log in
+static void doScan() {
+  xSemaphoreTake(nvMux, portMAX_DELAY); NVs.scanning = 1; NVs.ver++; xSemaphoreGive(nvMux);
+  int n = WiFi.scanNetworks(false, false);
+  NetAP tmp[16]; int k = 0;
+  for (int i = 0; i < n && k < 16; i++) {
+    String s = WiFi.SSID(i); if (!s.length()) continue;
+    int j = 0; while (j < k && strcmp(tmp[j].ssid, s.c_str())) j++;
+    if (j < k) { if (WiFi.RSSI(i) > tmp[j].rssi) tmp[j].rssi = WiFi.RSSI(i); continue; }
+    strlcpy(tmp[k].ssid, s.c_str(), sizeof tmp[k].ssid); tmp[k].rssi = WiFi.RSSI(i); tmp[k].lock = WiFi.encryptionType(i) != WIFI_AUTH_OPEN; k++;
+  }
+  WiFi.scanDelete();
+  for (int a = 1; a < k; a++) for (int c = a; c > 0 && tmp[c].rssi > tmp[c - 1].rssi; c--) { NetAP t = tmp[c]; tmp[c] = tmp[c - 1]; tmp[c - 1] = t; }
+  xSemaphoreTake(nvMux, portMAX_DELAY); memcpy(NVs.ap, tmp, sizeof tmp); NVs.nap = k; NVs.scanning = 0; NVs.ver++; xSemaphoreGive(nvMux);
+}
+static void setBusy(bool b) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.setupBusy = b; NVs.ver++; xSemaphoreGive(nvMux); }
+static void doWifiSet(const char *arg) {   // "ssid\x1fpassword"
+  const char *sep = strchr(arg, 0x1f); String ss = sep ? String(arg).substring(0, sep - arg) : String(arg), pw = sep ? String(sep + 1) : String("");
+  setBusy(true); setMsg(("กำลังต่อ " + ss + "…").c_str());
+  WiFi.disconnect(false); delay(100); WiFi.begin(ss.c_str(), pw.c_str());
+  uint32_t t0 = millis(); while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) delay(100);
+  if (WiFi.status() != WL_CONNECTED) {
+    setMsg("ต่อไม่ได้ ตรวจรหัสอีกครั้ง"); setBusy(false);
+    xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = 3; NVs.ver++; xSemaphoreGive(nvMux);
+    if (wSsid.length()) { WiFi.disconnect(false); WiFi.begin(wSsid.c_str(), wPass.c_str()); }   // back to the old network
+    return;
+  }
+  wSsid = ss; wPass = pw; np.putString("ws", wSsid); np.putString("wp", wPass);
+  xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = 2; strlcpy(NVs.ssid, wSsid.c_str(), sizeof NVs.ssid); NVs.ver++; xSemaphoreGive(nvMux);
+  configTzTime("ICT-7", "pool.ntp.org", "time.google.com");
+  setMsg("ต่อ Wi-Fi สำเร็จ · จำรหัสไว้แล้ว"); setBusy(false); syncReq = true;
+}
+static void doLogin(const char *arg) {   // "user\x1fpin"
+  const char *sep = strchr(arg, 0x1f); if (!sep) return;
+  String u = String(arg).substring(0, sep - arg), pin = String(sep + 1);
+  if (WiFi.status() != WL_CONNECTED) { setMsg("ต่อ Wi-Fi ก่อนนะ"); return; }
+  setBusy(true); setMsg("กำลังเข้าบัญชี…");
+  String tok, usr, err = loginRpc(u, pin, tok, usr);
+  if (err.length()) { setMsg(err.c_str()); setBusy(false); xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 2; NVs.ver++; xSemaphoreGive(nvMux); return; }
+  aUser = usr; aTok = tok; np.putString("au", aUser); np.putString("at", aTok); loginChanged = true; haveDoc = false;
+  xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 1; strlcpy(NVs.user, aUser.c_str(), sizeof NVs.user); NVs.ver++; xSemaphoreGive(nvMux);
+  setMsg("เข้าบัญชีสำเร็จ"); setBusy(false); syncReq = true; diagSent = false;
+}
 static void netTask(void *) {
   bootReason = (int)esp_reset_reason();
   if (bcMagic == 0x7A11u) { bcNet[39] = 0; bcUi[39] = 0; snprintf(bootPrev, sizeof bootPrev, "%s", bcNet); bcBoots++; } else { bootPrev[0] = 0; bcUi[0] = 0; bcBoots = 1; }
@@ -441,6 +484,9 @@ static void netTask(void *) {
       if (c.cmd == NC_PORTAL) portalStart();
       else if (c.cmd == NC_PORTAL_STOP) portalStop();
       else if (c.cmd == NC_SYNC) syncReq = true;
+      else if (c.cmd == NC_SCAN) doScan();
+      else if (c.cmd == NC_WIFI_SET) doWifiSet(c.arg);
+      else if (c.cmd == NC_LOGIN) doLogin(c.arg);
       else if (c.cmd == NC_LOGOUT) { aTok = ""; np.remove("at"); haveDoc = false; xSemaphoreTake(nvMux, portMAX_DELAY); NVs.acct = 0; NVs.ntodo = NVs.nev = 0; NVs.ver++; xSemaphoreGive(nvMux); }
       else if (c.cmd == NC_FRIENDS) { if (WiFi.status() == WL_CONNECTED) loadFriends(); }
       else if (c.cmd == NC_LIKE) { if (WiFi.status() == WL_CONNECTED && aTok.length()) { String o; rpc("tama_like", "{" + authBody() + ",\"p_to\":" + jstr(c.arg) + "}", o); } }
@@ -465,8 +511,8 @@ static void netTask(void *) {
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
     if (conn && !diagSent && millis() > 8000) sendDiag();
     if (conn && aTok.length() && (syncReq || millis() - lastSync > 300000)) { syncReq = false; lastSync = millis(); doSync(); }
-    if (conn && aTok.length() && millis() - lastInbox > 15000) pollInbox();
-    if (conn && aTok.length() && millis() - lastContacts > 120000) loadContacts();
+    if (conn && aTok.length() && millis() - lastInbox > (ptScreenOn ? 15000u : 60000u)) pollInbox();   // walkie: every 15 s, every 60 s with the screen off
+    if (conn && aTok.length() && ptScreenOn && millis() - lastContacts > 120000) loadContacts();
     if (playClearAt && millis() > playClearAt) { playClearAt = 0; NVs.playId = 0; publish(); }
     if (conn && aTok.length() && petOut) {
       xSemaphoreTake(nvMux, portMAX_DELAY); String *o = petOut; petOut = nullptr; xSemaphoreGive(nvMux);
@@ -474,7 +520,7 @@ static void netTask(void *) {
       rpc("tama_save", body, r); delete o;
     }
     static uint32_t lastStat = 0; if (millis() - lastStat > 3000) { lastStat = millis(); xSemaphoreTake(nvMux, portMAX_DELAY); diagStat(); NVs.ver++; xSemaphoreGive(nvMux); crumb("idle"); }
-    vTaskDelay(pdMS_TO_TICKS(web ? 5 : 50));
+    vTaskDelay(pdMS_TO_TICKS(web ? 5 : ptScreenOn ? 50 : 200));
   }
 }
 static void netInit() {

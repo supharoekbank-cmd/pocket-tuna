@@ -467,6 +467,129 @@ static void tapWTimer(int x, int y) {
 }
 
 // ======================= dispatch =======================
+// ======================= Wi-Fi + account set-up on the board (keyboard) =======================
+enum { KB_WIFI, KB_USER, KB_PIN };
+static uint8_t kbMode = KB_WIFI, kbShift = 0, kbSym = 0, kbShow = 1; static char kbBuf[72] = "", kbSsid[33] = "", kbUser[24] = "";
+static uint32_t kbMsgSeen = 0;
+static void openWifi() { listScroll = 0; pt_netCmd(NC_SCAN, 0); go(SC_WIFI); }
+static void openKb(int mode) { kbMode = mode; kbBuf[0] = 0; kbShift = 0; kbSym = 0; kbShow = mode != KB_PIN; go(SC_KB); }
+static void openLogin() { if (NV.wifi != 2) { toast("ต่อ Wi-Fi ก่อนนะ"); openWifi(); return; } openKb(KB_USER); }
+static void bars(int x, int y, int rssi, uint16_t c) {   // 4 signal bars
+  int lv = rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : 1;
+  for (int i = 0; i < 4; i++) { int h = 6 + i * 5; rrect(x + i * 8, y + 22 - h, 6, h, 2, i < lv ? c : RGB(58, 65, 128)); }
+}
+static void lockIcon(int x, int y, uint16_t c) { rrect(x, y + 8, 16, 12, 3, c); for (int k = 0; k < 2; k++) { rect(x + 3 + k, y + 1, 2, 8, c); rect(x + 11 + k, y + 1, 2, 8, c); } rect(x + 3, y, 11, 2, c); }
+static void drawWWifi() {
+  listBottomCss = 278; blitShell(WS_SETTINGS);
+  float sc = listScroll / 1.5f; char b[96];
+  float y = L_TOP + 2 - sc;
+  // status row
+  rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, 20);
+  const char *st = NV.setupBusy ? NV.portalMsg : NV.scanning ? "กำลังค้นหา Wi-Fi…" : NV.portalMsg[0] ? NV.portalMsg : NV.wifi == 2 ? "เชื่อมต่ออยู่" : "เลือก Wi-Fi แล้วใส่รหัส";
+  char e[96]; ellip(W18, st, WS(150), e, sizeof e); wTextMid(W18, e, WX(16), y, 40, NV.wifi == 3 && !NV.setupBusy ? RGB(255, 180, 164) : C_SOFT);
+  textR(W18, "ค้นหาใหม่ ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]);
+  y += L_PITCH + 4;
+  for (int i = 0; i < NV.nap; i++, y += L_PITCH) {
+    if (y > listBottomCss || y + 40 < L_TOP) continue;
+    NetAP &a = NV.ap[i]; bool cur = NV.wifi == 2 && !strcmp(a.ssid, NV.ssid);
+    rrect(WX(8), WY(y), WS(224), WS(40), WS(12), cur ? RGB(143, 224, 168) : 0xFFFF, cur ? 40 : 20);
+    ellip(W21, a.ssid, WS(140), b, sizeof b);
+    if (cur) { wText(W21, b, 16, y + 3, 14, 1.3f, C_TX); wText(W16, "เชื่อมต่ออยู่ · จำรหัสแล้ว", 16, y + 22, 11, 1.3f, RGB(143, 224, 168)); }
+    else wTextMid(W21, b, WX(16), y, 40, C_TX);
+    if (a.lock) lockIcon(WX(178), WY(y + 20) - 10, C_MU);
+    bars(WX(196), WY(y + 20) - 13, a.rssi, C_TX);
+  }
+  if (!NV.nap && !NV.scanning) wTextMidC(W20, "ไม่พบ Wi-Fi · แตะค้นหาใหม่", 120, y + 10, 20, C_MU);
+  listClip(WS_SETTINGS); apClock();
+}
+static void tapWWifi(int x, int y) {
+  float sc = listScroll / 1.5f, yy = L_TOP + 2 - sc;
+  if (y >= WY(yy) && y < WY(yy + 40)) { if (!NV.scanning && !NV.setupBusy) { NV.portalMsg[0] = 0; pt_netCmd(NC_SCAN, 0); NV.scanning = 1; } return; }
+  yy += L_PITCH + 4;
+  for (int i = 0; i < NV.nap; i++, yy += L_PITCH) if (y >= WY(yy) && y < WY(yy + 40) && y >= WY(L_TOP)) {
+    if (NV.setupBusy) return;
+    strlcpy(kbSsid, NV.ap[i].ssid, sizeof kbSsid);
+    if (!NV.ap[i].lock) { char a[64]; snprintf(a, sizeof a, "%s\x1f", kbSsid); pt_netCmd(NC_WIFI_SET, a); NV.setupBusy = 1; return; }
+    openKb(KB_WIFI); return;
+  }
+}
+// keyboard (device px; 10 keys per row)
+static const char *KB_L[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+static const char *KB_S[3] = {"!@#$%^&*()", "-_=+[]{}\\|", ";:'\",.?/<>"};
+#define KB_X0 6
+#define KB_KW 35
+#define KB_KH 50
+#define KB_Y0 150
+static int kbRowY(int r) { return KB_Y0 + r * (KB_KH + 6); }
+static void kbKey(int x, int y, int w, const char *lab, uint16_t bg, uint8_t al, uint16_t fg) {
+  rrect(x + 1, y, w - 2, KB_KH, 10, bg, al); int tw = textW(WB21, lab); text(WB21, lab, x + w / 2 - tw / 2, y + KB_KH / 2 - 17, fg);
+}
+static void drawKb() {
+  blitShell(WS_SETTINGS, 0, 51); rect(4, 62, 360, 375, RGB(17, 20, 56));
+  const char *title = kbMode == KB_WIFI ? "รหัส Wi-Fi" : kbMode == KB_USER ? "ชื่อผู้ใช้ (เหมือนในเว็บ)" : "PIN 8 หลัก";
+  char b[96]; if (kbMode == KB_WIFI) snprintf(b, sizeof b, "%s · %s", title, kbSsid); else strlcpy(b, title, sizeof b);
+  char e[96]; ellip(W18, b, 330, e, sizeof e); text(W18, e, 18, 70, C_MU);
+  // field
+  rrect(14, 98, 340, 44, 12, 0xFFFF, 26);
+  int n = strlen(kbBuf), tw, tx;
+  if (kbShow) { tw = textW(WB21, kbBuf); tx = tw > 260 ? 24 - (tw - 260) : 24; text(WB21, kbBuf, tx, 104, C_TX); }
+  else {   // hidden: dots (8 slots for the PIN)
+    int slots = kbMode == KB_PIN ? 8 : n; tx = 30; tw = 0;
+    for (int i = 0; i < slots && i < 24; i++) { if (i < n) disc(tx + i * 26, 120, 8, C_TX); else disc(tx + i * 26, 120, 4, C_DIM); }
+    tw = (n ? n : 0) * 26 - 14; if (tw < 0) tw = -8;
+  }
+  if ((pt_ms() / 500) & 1) rect(tx + tw + 2, 108, 2, 26, APPC[AP_TUNA]);
+  if (kbMode != KB_PIN) { rrect(296, 104, 52, 32, 10, 0xFFFF, 30); textC(W16, kbShow ? "ซ่อน" : "ดู", 322, 108, C_SOFT); }
+  if (kbMode == KB_PIN) {   // number pad 3x4
+    static const char *P[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "ลบ", "0", "ตกลง"};
+    for (int i = 0; i < 12; i++) {
+      int x = 14 + (i % 3) * 114, y = 152 + (i / 3) * 70; bool ok = i == 11;
+      rrect(x, y, 108, 62, 16, ok ? APPC[AP_TODO] : 0xFFFF, ok ? 255 : 26);
+      int w = textW(ok || i == 9 ? WB21 : WD39, P[i]); text(ok || i == 9 ? WB21 : WD39, P[i], x + 54 - w / 2, y + (ok || i == 9 ? 14 : 2), ok ? C_DARK : C_TX);
+    }
+    return;
+  }
+  for (int r = 0; r < 4; r++) {
+    const char *row = r == 0 ? "1234567890" : kbSym ? KB_S[r - 1] : KB_L[r - 1];
+    int len = strlen(row), x0 = KB_X0 + (r == 3 && !kbSym ? KB_KW * 3 / 2 : (10 - len) * KB_KW / 2), y = kbRowY(r);
+    if (r == 3 && !kbSym) kbKey(KB_X0, y, KB_KW * 3 / 2, kbShift ? "AA" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX);
+    for (int i = 0; i < len; i++) { char k[2] = {row[i], 0}; if (kbShift && !kbSym && k[0] >= 'a' && k[0] <= 'z') k[0] -= 32; kbKey(x0 + i * KB_KW, y, KB_KW, k, 0xFFFF, 26, C_TX); }
+    if (r == 3 && !kbSym) kbKey(x0 + len * KB_KW, y, KB_KW * 3 / 2, "ลบ", 0xFFFF, 40, C_TX);
+  }
+  int y = kbRowY(4);
+  kbKey(KB_X0, y, 70, kbSym ? "abc" : "#+=", 0xFFFF, 40, C_TX);
+  kbKey(KB_X0 + 70, y, 140, "เว้นวรรค", 0xFFFF, 26, C_TX);
+  kbKey(KB_X0 + 210, y, 60, "ลบ", 0xFFFF, 40, C_TX);
+  kbKey(KB_X0 + 270, y, 86, "ตกลง", APPC[AP_TODO], 255, C_DARK);
+}
+static void kbAdd(char c) { int n = strlen(kbBuf); int max = kbMode == KB_PIN ? 8 : kbMode == KB_USER ? 16 : 63; if (n < max) { kbBuf[n] = c; kbBuf[n + 1] = 0; } if (kbShift == 1) kbShift = 0; }
+static void kbDel() { int n = strlen(kbBuf); if (n) kbBuf[n - 1] = 0; }
+static void kbOk() {
+  if (kbMode == KB_WIFI) { char a[128]; snprintf(a, sizeof a, "%s\x1f%s", kbSsid, kbBuf); pt_netCmd(NC_WIFI_SET, a); NV.setupBusy = 1; strcpy(NV.portalMsg, "กำลังต่อ…"); go(SC_WIFI); return; }
+  if (kbMode == KB_USER) { if (strlen(kbBuf) < 3) { toast("ชื่อผู้ใช้ 3–16 ตัว"); return; } strlcpy(kbUser, kbBuf, sizeof kbUser); openKb(KB_PIN); return; }
+  if (strlen(kbBuf) != 8) { toast("PIN ต้องมี 8 หลัก"); return; }
+  char a[64]; snprintf(a, sizeof a, "%s\x1f%s", kbUser, kbBuf); pt_netCmd(NC_LOGIN, a); NV.setupBusy = 1; strcpy(NV.portalMsg, "กำลังเข้าบัญชี…"); listScroll = 0; go(SC_SETTINGS); toast("กำลังเข้าบัญชี…");
+}
+static void tapKb(int x, int y) {
+  if (y < 62) { go(kbMode == KB_WIFI ? SC_WIFI : SC_SETTINGS); return; }
+  if (kbMode != KB_PIN && x >= 296 && y >= 98 && y < 142) { kbShow ^= 1; return; }
+  pt_beep(1200, 10);
+  if (kbMode == KB_PIN) {
+    if (y < 152) return; int c = (x - 14) / 114, r = (y - 152) / 70; if (c < 0 || c > 2 || r > 3) return; int i = r * 3 + c;
+    if (i == 9) kbDel(); else if (i == 11) kbOk(); else kbAdd(i == 10 ? '0' : '1' + i);
+    return;
+  }
+  int r = (y - KB_Y0) / (KB_KH + 6); if (y < KB_Y0 || r > 4) return;
+  if (r == 4) { int bx = x - KB_X0; if (bx < 70) kbSym ^= 1; else if (bx < 210) kbAdd(' '); else if (bx < 270) kbDel(); else kbOk(); return; }
+  const char *row = r == 0 ? "1234567890" : kbSym ? KB_S[r - 1] : KB_L[r - 1];
+  int len = strlen(row), x0 = KB_X0 + (r == 3 && !kbSym ? KB_KW * 3 / 2 : (10 - len) * KB_KW / 2);
+  if (r == 3 && !kbSym) { if (x < x0) { kbShift = kbShift ? 0 : 1; return; } if (x >= x0 + len * KB_KW) { kbDel(); return; } }
+  int i = (x - x0) / KB_KW; if (x < x0 || i >= len) return;
+  char c = row[i]; if (kbShift && !kbSym && c >= 'a' && c <= 'z') c -= 32;
+  if (kbMode == KB_USER && !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) return;
+  kbAdd(c);
+}
+
 // ======================= settings (web style) =======================
 enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG, SR_LEAD, SR_CRING, SR_CAL };
 struct SRow { uint8_t k; const char *t; };
@@ -561,10 +684,10 @@ static void tapWSettings(int x, int y) {
       case SR_NREM: CFG.nRem ^= 1; cfgSave(); return;
       case SR_NTASK: CFG.nTask ^= 1; cfgSave(); return;
       case SR_VIB: toast("บอร์ดนี้ไม่มีมอเตอร์สั่น"); return;
-      case SR_WIFI: pt_netCmd(NC_PORTAL, 0); scr = SC_PORTAL; return;
+      case SR_WIFI: openWifi(); return;
       case SR_SYNC: if (NV.acct == 1) { pt_netCmd(NC_SYNC, 0); toast("กำลังซิงก์…"); } else toast("เข้าบัญชีก่อนนะ"); return;
       case SR_ACCT:
-        if (NV.acct != 1) { pt_netCmd(NC_PORTAL, 0); scr = SC_PORTAL; return; }
+        if (NV.acct != 1) { openLogin(); return; }
         if (!acctConfirm) { acctConfirm = true; acctConfirmAt = pt_ms(); return; }
         acctConfirm = false; pt_netCmd(NC_LOGOUT, 0); toast("ออกจากบัญชีแล้ว"); return;
       case SR_DIAG: showDiag = true; return;
@@ -573,7 +696,7 @@ static void tapWSettings(int x, int y) {
   }
 }
 
-static bool wOwns(int s) { return (s == SC_SETTINGS && !showDiag) || s == SC_HOME || s == SC_APPS || s == SC_TODO || s == SC_SCHED || s == SC_WATER || s == SC_ALARM || s == SC_ALEDIT || s == SC_TIMER || s == SC_CHAT; }
+static bool wOwns(int s) { return (s == SC_SETTINGS && !showDiag) || s == SC_HOME || s == SC_APPS || s == SC_WIFI || s == SC_KB || s == SC_TODO || s == SC_SCHED || s == SC_WATER || s == SC_ALARM || s == SC_ALEDIT || s == SC_TIMER || s == SC_CHAT; }
 static void drawWChat() {
   blitShell(WS_CHAT);
   emptyMsg("คุยกับสัตว์ด้วยเสียง\nยังทำบนบอร์ดไม่เสร็จ\nใช้ในมือถือไปก่อนนะ", 110);
@@ -582,10 +705,12 @@ static void drawWChat() {
 static void wDraw() {
   switch (scr) {
     case SC_HOME: drawWHome(); break; case SC_TODO: drawWTodo(); break; case SC_SCHED: drawWSched(); break; case SC_WATER: drawWWater(); break;
-    case SC_ALARM: drawWAlarm(); break; case SC_ALEDIT: drawWAlEdit(); break; case SC_TIMER: drawWTimer(); break; case SC_CHAT: drawWChat(); break; case SC_SETTINGS: drawWSettings(); break; case SC_APPS: drawWApps(); break;
+    case SC_ALARM: drawWAlarm(); break; case SC_ALEDIT: drawWAlEdit(); break; case SC_TIMER: drawWTimer(); break; case SC_CHAT: drawWChat(); break; case SC_SETTINGS: drawWSettings(); break; case SC_APPS: drawWApps(); break; case SC_WIFI: drawWWifi(); break; case SC_KB: drawKb(); break;
   }
 }
 static void wTap(int x, int y) {
+  if (scr == SC_KB) { tapKb(x, y); return; }
+  if (scr == SC_WIFI && (hitHome(x, y) || hitTuna(x, y))) { go(SC_SETTINGS); return; }
   if (scr != SC_HOME) {
     if (tapSeg(x, y)) return;
     if (hitHome(x, y)) { go(scr == SC_ALEDIT ? SC_ALARM : SC_HOME); if (scr == SC_ALARM) {} return; }
@@ -593,7 +718,7 @@ static void wTap(int x, int y) {
   }
   switch (scr) {
     case SC_HOME: tapWHome(x, y); break; case SC_TODO: tapWTodo(x, y); break; case SC_SCHED: tapWSched(x, y); break; case SC_WATER: tapWWater(x, y); break;
-    case SC_ALARM: tapWAlarm(x, y); break; case SC_ALEDIT: tapWAlEdit(x, y); break; case SC_TIMER: tapWTimer(x, y); break; case SC_SETTINGS: tapWSettings(x, y); break; case SC_APPS: tapWApps(x, y); break;
+    case SC_ALARM: tapWAlarm(x, y); break; case SC_ALEDIT: tapWAlEdit(x, y); break; case SC_TIMER: tapWTimer(x, y); break; case SC_SETTINGS: tapWSettings(x, y); break; case SC_APPS: tapWApps(x, y); break; case SC_WIFI: tapWWifi(x, y); break; case SC_KB: tapKb(x, y); break;
   }
 }
 static float wMax() {
@@ -601,5 +726,6 @@ static float wMax() {
   if (scr == SC_SCHED) { float h = (schedCount() * L_PITCH - (230 - 86)) * 1.5f; return h > 0 ? h : 0; }
   if (scr == SC_ALARM) { listBottomCss = 230; return wListMax(NV.nal * 55.9f); }
   if (scr == SC_SETTINGS) { listBottomCss = 278; return wListMax(srY(NSROW) - L_TOP + 4); }
+  if (scr == SC_WIFI) { listBottomCss = 278; return wListMax((NV.nap + 1) * L_PITCH + 8); }
   return 0;
 }

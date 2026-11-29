@@ -21,7 +21,8 @@ bool pt_load(void *p, int len);
 void pt_saveK(const char *k, const void *p, int len);
 bool pt_loadK(const char *k, void *p, int len);
 // ---- device settings (saved on the board)
-uint16_t ptFps = 0;   // frames actually sent to the screen per second (device fills it)
+uint16_t ptFps = 0;
+volatile bool ptScreenOn = true;   // device sets it; the net task polls less while the screen is off   // frames actually sent to the screen per second (device fills it)
 struct Cfg { uint32_t magic; uint8_t vol, bri, offIx, tap, nWt, nRem, nTask, calLead, calRing, pad[3]; };
 static Cfg CFG = {0x43464732u, 75, 80, 2, 1, 1, 1, 1, 2, 1, {0, 0, 0}};
 static const uint8_t LEAD_M[6] = {0, 5, 10, 15, 30, 60};
@@ -378,7 +379,7 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS, SC_WIFI, SC_KB };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
@@ -761,6 +762,7 @@ static void ptBackground() {
 
 struct NetTodo { char id[20]; char t[124]; char tm[6]; char due[11]; uint8_t done; };
 struct NetEv { char id[20]; char t[124]; char d[11]; char tm[6]; };
+struct NetAP { char ssid[33]; int8_t rssi; uint8_t lock; };
 struct NetCal { char t[96]; char d[11]; char tm[6]; };   // read-only calendar (Google/Apple .ics via server)
 struct NetAl { char id[20]; char tm[6]; char l[96]; uint8_t on, days; };   // days bit0=Sun..bit6=Sat
 struct Friend { char k[17], u[33], n[41], sp[10], mood[8], h[6], s[6], a[6]; uint8_t dead, liked; uint16_t likes; };
@@ -775,6 +777,7 @@ struct NetView {
   uint32_t syncAt;   // unix seconds of last good sync
   int ntodo; NetTodo todo[24];
   int nev; NetEv ev[24];
+  int nap; NetAP ap[16]; uint8_t scanning, setupBusy;
   int ncal; NetCal cal[40]; uint32_t calAt; uint8_t calLinked; char calErr[48];
   int waterCup, waterGoal, waterToday; int wlog[7];   // wlog[6] = today
   int nal; NetAl al[12];
@@ -788,11 +791,11 @@ struct NetView {
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "5.8"
+#define FW_VER "5.9"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
-       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL };
+       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL, NC_SCAN, NC_WIFI_SET, NC_LOGIN };
 #define NC_IS_OP(c) ((c) == NC_TODO || (c) == NC_WATER || ((c) >= NC_TODO_CLR && (c) <= NC_EV_DEL))
 void pt_netCmd(int cmd, const char *arg);
 
@@ -1608,6 +1611,12 @@ static void ptTouch(bool down, int x, int y) {
   was = down;
 }
 
+// how often the screen needs redrawing (ms): fast only while something moves
+static uint32_t ptFrameMs() {
+  if (scr == SC_PET || scr == SC_GAME || scr == SC_RING || ringing || pt_ms() < toastUntil) return 33;
+  if (scr == SC_WTCHAT || scr == SC_TIMER || scr == SC_KB) return 50;
+  return 250;   // home, menus, lists: only the clock changes
+}
 static void ptInit() {
   cfgLoad();
   if (!pt_load(&P, sizeof(P)) || P.magic != PET_MAGIC) newPet();
