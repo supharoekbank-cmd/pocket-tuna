@@ -62,7 +62,7 @@ static void headSeg();
 static void apClock() {   // header clock: #ap-clk, 13px bold #aeb7f5, right of title
   headSeg();
   uint32_t ls = localSec(); char b[8]; snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
-  int w = textW(WB20, b); wTextMid(WB20, b, WX(198) - w, 7.5f, 16.9f, C_MU);
+  int w = textW(WB24, b); wTextMid(WB24, b, WX(192) - w, 8.6f, 20.8f, C_MU);
 }
 // merged apps: two-way switch in the header (งาน | นัด, ปลุก | จับเวลา)
 static bool segPair(int s, int &a, int &b) {
@@ -75,18 +75,20 @@ static void headSeg() {
   const char *la = a == SC_TODO ? "งาน" : "ปลุก", *lb = a == SC_TODO ? "นัด" : "จับเวลา";
   uint16_t ca = a == SC_TODO ? APPC[AP_TODO] : APPC[AP_ALARM], cb = a == SC_TODO ? APPC[AP_SCHED] : APPC[AP_TIMER];
   bool second = scr == b;
-  rrect(WX(44), WY(5), WS(116), WS(24), WS(9), 0xFFFF, 20);
-  rrect(WX(second ? 102 : 44), WY(5), WS(58), WS(24), WS(9), second ? cb : ca);
-  wTextMidC(WB20, la, 73, 5, 24, second ? C_MU : C_DARK);
-  wTextMidC(WB20, lb, 131, 5, 24, second ? C_DARK : C_MU);
+  // pills sit between the home button (ends 42) and the clock (starts 152)
+  rrect(WX(46), WY(5), WS(102), WS(30), WS(10), 0xFFFF, 20);
+  rrect(WX(second ? 92 : 46), WY(5), WS(second ? 56 : 46), WS(30), WS(10), second ? cb : ca);
+  wTextMidC(WB21, la, 69, 5, 30, second ? C_MU : C_DARK);
+  wTextMidC(WB21, lb, 120, 5, 30, second ? C_DARK : C_MU);
 }
 static bool tapSeg(int x, int y) {
-  int a, b; if (!segPair(scr, a, b) || y >= WY(34) || x < WX(44) || x >= WX(160)) return false;
-  int to = x < WX(102) ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
+  int a, b; if (!segPair(scr, a, b) || y >= WY(40) || x < WX(44) || x >= WX(150)) return false;
+  int to = x < WX(92) ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
   return true;
 }
-static bool hitHome(int x, int y) { return y < WY(34) && x < WX(40); }
-static bool hitTuna(int x, int y) { return y < WY(34) && x > WX(200); }
+static bool hitHome(int x, int y) { return y < WY(40) && x < WX(44); }
+static bool hitTuna(int x, int y) { return y < WY(40) && x > WX(196); }
+static void linkR(const char *t, float y, uint16_t c) { textR(W21, t, WX(224), WY(y + 25) - 16, c); }
 static bool inR(int x, int y, float rx, float ry, float rw, float rh) { return x >= WX(rx) && x < WX(rx + rw) && y >= WY(ry) && y < WY(ry + rh); }
 static void dkeyOff(int off, char *o) { dayStr(localDay() + off, o); }
 static int nowMin() { uint32_t ls = localSec(); return (ls / 60) % 1440; }
@@ -114,7 +116,7 @@ static void drawWHome() {
   text(WD75, b, x, y, 0xFFFF);
   int yy, m, d; civil(localDay(), yy, m, d);
   snprintf(b, sizeof b, "%s %d %s", WD[weekday()], d, MON[m - 1]);
-  wTextMidC(W18, b, 120, 62, 12, C_MU);
+  wTextMidC(W24, b, 120, 62, 16, C_MU);
   // status line: ✓open  💧x.xล.  ⏰hh:mm  📻n
   int open = 0; for (int i = 0; i < NV.ntodo; i++) if (!NV.todo[i].done) open++;
   struct Bit { const SIcon *ic; char t[16]; } bits[4]; int nb = 0;
@@ -122,13 +124,13 @@ static void drawWHome() {
   bits[nb].ic = &SE_DROP; snprintf(bits[nb].t, 16, "%.1fล.", NV.waterToday / 1000.0f); nb++;
   char al[8]; if (nextAlarm(al)) { bits[nb].ic = &SE_CLOCK; snprintf(bits[nb].t, 16, "%s", al); nb++; }
   if (NV.wtUnread) { bits[nb].ic = &SE_RADIO; snprintf(bits[nb].t, 16, "%d", NV.wtUnread); nb++; }
-  int tw = 0, gap = textW(W16, "  ");
-  for (int i = 0; i < nb; i++) tw += (bits[i].ic ? 17 : 0) + textW(W16, bits[i].t) + (i ? gap : 0);
-  int bx = WX(120) - tw / 2, by = WY(76 + 5.5f) - 12;
+  int tw = 0, gap = textW(W21, "  ");
+  for (int i = 0; i < nb; i++) tw += (bits[i].ic ? 22 : 0) + textW(W21, bits[i].t) + (i ? gap : 0);
+  int bx = WX(120) - tw / 2, by = WY(80 + 7) - 16;
   for (int i = 0; i < nb; i++) {
     if (i) bx += gap;
-    if (bits[i].ic) { sicon(*bits[i].ic, bx, by + 2); bx += 17; }
-    bx += text(W16, bits[i].t, bx, by, C_DIM);
+    if (bits[i].ic) { sicon(*bits[i].ic, bx, by + 6); bx += 22; }
+    bx += text(W21, bits[i].t, bx, by, C_DIM);
   }
   // next appointment (own or from the linked calendar) within 2 days
   { char best[140] = ""; int bestKey = 1 << 30; char td[12]; dkeyOff(0, td); int nowm = nowMin();
@@ -142,34 +144,34 @@ static void drawWHome() {
       }
     }
     if (best[0]) {
-      char e[140]; ellip(W18, best, WS(196), e, sizeof e); int w = textW(W18, e) + 17 + WS(4) + WS(20);
-      int x0 = WX(120) - w / 2; rrect(x0, WY(95), w, WS(22), WS(11), 0xFFFF, 20);
-      sicon(SE_CAL, x0 + WS(8), WY(106) - 8); wTextMid(W18, e, x0 + WS(8) + 17 + WS(4), 95, 22, C_SOFT);
+      char e[140]; ellip(W21, best, WS(190), e, sizeof e); int w = textW(W21, e) + 20 + WS(4) + WS(20);
+      int x0 = WX(120) - w / 2; rrect(x0, WY(100), w, WS(28), WS(14), 0xFFFF, 22);
+      sicon(SE_CAL, x0 + WS(8), WY(114) - 10); wTextMid(W21, e, x0 + WS(8) + 20 + WS(4), 100, 28, C_SOFT);
     }
   }
   if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
-    float cx = 162 + 64 - 6, cy = 129 + 4;   // unread walkie messages -> dot on the menu button
+    float cx = 162 + 64 - 6, cy = 136 + 4;   // unread walkie messages -> dot on the menu button
     disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122));
   }
 }
-// page 1: ทูน่า · งาน·นัด · เมนู   (big buttons, .happ i 64px at y 129)
+// page 1: ทูน่า · งาน·นัด · เมนู   (big buttons, .happ i 64px at y 136)
 static void tapWHome(int x, int y) {
   static const float BX[3] = {14, 88, 162};
-  for (int i = 0; i < 3; i++) if (inR(x, y, BX[i] - 2, 125, 68, 96)) {
+  for (int i = 0; i < 3; i++) if (inR(x, y, BX[i] - 4, 130, 72, 100)) {
     pt_beep(880, 30); listScroll = 0;
     if (i == 0) go(SC_PET); else if (i == 1) { pt_netCmd(NC_SYNC, 0); go(SC_TODO); } else go(SC_APPS);
     return;
   }
 }
 // page 2: menu 3x3 (.happ i 54px)
-static const float MX[3] = {23, 93, 163}, MY[3] = {48, 127.3f, 206.5f};
+static const float MX[3] = {25, 95, 165}, MY[3] = {53, 129.5f, 206};
 static void drawWApps() {
   blitShell(WS_MENU);
-  if (NV.wtUnread) { float cx = MX[2] + 54 - 4, cy = MY[1] + 3; disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122)); }
+  if (NV.wtUnread) { float cx = MX[2] + 50 - 4, cy = MY[1] + 3; disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122)); }
   apClock();
 }
 static void tapWApps(int x, int y) {
-  for (int i = 0; i < 9; i++) if (inR(x, y, MX[i % 3] - 8, MY[i / 3] - 3, 70, 76)) {
+  for (int i = 0; i < 9; i++) if (inR(x, y, MX[i % 3] - 10, MY[i / 3] - 3, 70, 76)) {
     pt_beep(880, 30); listScroll = 0;
     static const int to[9] = {SC_PET, SC_CHAT, SC_TODO, SC_WATER, SC_ALARM, SC_WALKIE, SC_GAMES, SC_FRIENDS, SC_SETTINGS};
     if (to[i] == SC_TODO || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
@@ -180,9 +182,10 @@ static void tapWApps(int x, int y) {
 }
 
 // ======================= list helpers =======================
-#define L_TOP 40.0f        // .alist top (css)
-#define L_PITCH 45.0f      // row 40 + gap 5
-static float listBottomCss = 230;   // set per screen (top of the bottom bar - gap)
+#define L_TOP 47.0f        // .alist top (css)
+#define L_PITCH 56.0f      // row 50 + gap 6
+#define ROW_HC 50.0f
+static float listBottomCss = 221;   // set per screen (top of the bottom bar - gap)
 static void listClip(const uint16_t *shell) {   // restore shell outside the list area (overflow hidden)
   blitShell(shell, 0, (int)lroundf(L_TOP * 1.5f)); blitShell(shell, (int)lroundf(listBottomCss * 1.5f), 426);
 }
@@ -190,8 +193,8 @@ static float wListMax(float contentCss) { float h = (contentCss - (listBottomCss
 static void emptyMsg(const char *s, float top = -1) {   // .aempty: centred, 13px #aeb7f5, line-height 1.5, pre-line
   const char *lines[4]; char buf[160]; strlcpy(buf, s, sizeof buf); int n = 0; char *p = buf;
   while (p && n < 4) { lines[n++] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
-  float lh = 19.5f, h = n * lh, y0 = top >= 0 ? top : (L_TOP + listBottomCss) / 2 - h / 2;
-  for (int i = 0; i < n; i++) wTextMidC(W20, lines[i], 120, y0 + i * lh, lh, C_MU);
+  float lh = 24, h = n * lh, y0 = top >= 0 ? top : (L_TOP + listBottomCss) / 2 - h / 2;
+  for (int i = 0; i < n; i++) wTextMidC(W24, lines[i], 120, y0 + i * lh, lh, C_MU);
 }
 
 // ======================= todo =======================
@@ -212,96 +215,97 @@ static void fmtD(const char *k, char *o) {   // web fmtD()
   if (!k[0]) o[0] = 0; else if (!strcmp(k, td)) strcpy(o, "วันนี้"); else if (!strcmp(k, tm)) strcpy(o, "พรุ่งนี้"); else sprintf(o, "%d/%d", atoi(k + 8), atoi(k + 5));
 }
 static void drawWTodo() {
-  listBottomCss = 230; blitShell(WS_TODO);
+  listBottomCss = 221; blitShell(WS_TODO);
   int ix[24], r = todoOrder(ix), nOpen = r & 255, n = r >> 8, nDone = n - nOpen;
   float sc = listScroll / 1.5f; char b[160], td[12]; dkeyOff(0, td);
   if (!NV.ntodo) emptyMsg(NV.acct == 1 ? "ยังไม่มีงาน\nกดไมค์แล้วพูดได้เลย\nเช่น \"ซื้อนมพรุ่งนี้บ่ายสาม\"" : "ยังไม่มีงาน\nเข้าบัญชีก่อน (ตั้งค่า)\nแล้วงานจากมือถือจะขึ้นที่นี่");
   float y = L_TOP - sc;
-  if (NV.ntodo && !nOpen) { wTextMidC(W20, "ทำครบทุกงานแล้ว เก่งมาก!", 120, y + 16, 19.5f, C_MU); y += 16 + 19.5f + 16 + 5; }
+  if (NV.ntodo && !nOpen) { wTextMidC(W24, "ทำครบทุกงานแล้ว เก่งมาก!", 120, y + 16, 24, C_MU); y += 16 + 24 + 16 + 6; }
   uint16_t C = APPC[AP_TODO]; int now = nowMin();
   for (int k = 0; k < n; k++, y += L_PITCH) {
-    if (y > listBottomCss || y + 40 < L_TOP) continue;
+    if (y > listBottomCss || y + ROW_HC < L_TOP) continue;
     NetTodo &t = NV.todo[ix[k]]; uint8_t al = t.done ? 115 : 255;
-    rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, t.done ? 9 : 20);
-    // .ack 24x24 border 2 var(--c), radius 7
-    int ax = WX(16), ay = WY(y + 8), as = WS(24);
-    if (t.done) { rrect(ax, ay, as, as, WS(7), C, al); mask(MK_CHECK, ax + (as - MK_CHECK.w) / 2, ay + (as - MK_CHECK.h) / 2, C_DARK, al); }
-    else { rrect(ax, ay, as, as, WS(7), C); rrect(ax + 3, ay + 3, as - 6, as - 6, WS(5), RGB(30, 34, 84)); }
+    rrect(WX(8), WY(y), WS(224), WS(ROW_HC), WS(12), 0xFFFF, t.done ? 9 : 20);
+    // .ack 28x28 border 2 var(--c), radius 8
+    int ax = WX(16), ay = WY(y + 11), as = WS(28);
+    if (t.done) { rrect(ax, ay, as, as, WS(8), C, al); mask(MK_CHECK, ax + (as - MK_CHECK.w) / 2, ay + (as - MK_CHECK.h) / 2, C_DARK, al); }
+    else { rrect(ax, ay, as, as, WS(8), C); rrect(ax + 3, ay + 3, as - 6, as - 6, WS(6), RGB(30, 34, 84)); }
     float tagW = 0; char tag[64] = "";
     if (t.due[0] && !t.done) {
       char dd[40]; fmtD(t.due, dd);
       if (!strcmp(t.due, td) && t.tm[0]) strcpy(tag, t.tm); else snprintf(tag, sizeof tag, "%s%s%s", dd, t.tm[0] ? " " : "", t.tm);
-      tagW = textW(W16, tag) / 1.5f + 12;
+      tagW = textW(W21, tag) / 1.5f + 14;
     }
-    int maxW = WS(224 - 8 - 24 - 8 - 8 - (tagW ? tagW + 8 : 0));
-    ellip(W21, t.t, maxW, b, sizeof b);
-    int tx = WX(48), tw = wTextMid(W21, b, tx, y, 40, C_TX, al);
-    if (t.done) rect(tx, WY(y + 20) + 1, tw, 2, C_TX, al);
+    int maxW = WS(224 - 8 - 28 - 9 - 8 - (tagW ? tagW + 9 : 0));
+    ellip(W27, t.t, maxW, b, sizeof b);
+    int tx = WX(53), tw = wTextMid(W27, b, tx, y, ROW_HC, C_TX, al);
+    if (t.done) rect(tx, WY(y + 25) + 1, tw, 2, C_TX, al);
     if (tag[0]) {
       bool late = strcmp(t.due, td) < 0 || (!strcmp(t.due, td) && t.tm[0] && atoi(t.tm) * 60 + atoi(t.tm + 3) < now);
       float tx0 = 232 - 8 - tagW;
-      rrect(WX(tx0), WY(y + 20 - 8.15f), WS(tagW), WS(16.3f), WS(7), late ? RGB(255, 125, 99) : 0xFFFF, late ? 51 : 31);
-      wTextMid(W16, tag, WX(tx0 + 6), y, 40, late ? RGB(255, 180, 164) : C_SOFT);
+      rrect(WX(tx0), WY(y + 25 - 11.1f), WS(tagW), WS(22.2f), WS(7), late ? RGB(255, 125, 99) : 0xFFFF, late ? 51 : 31);
+      wTextMid(W21, tag, WX(tx0 + 7), y, ROW_HC, late ? RGB(255, 180, 164) : C_SOFT);
     }
   }
   if (nDone) {   // .achip "ลบงานที่เสร็จ (n)"
-    snprintf(b, sizeof b, "ลบงานที่เสร็จ (%d)", nDone); float w = textW(W18, b) / 1.5f + 24, cy = y + 2;
-    if (cy < listBottomCss) { rrect(WX(120 - w / 2), WY(cy), WS(w), WS(28.9f), WS(14), 0xFFFF, 26); wTextMidC(W18, b, 120, cy, 28.9f, C_SOFT); }
+    snprintf(b, sizeof b, "ลบงานที่เสร็จ (%d)", nDone); float w = textW(W22R, b) / 1.5f + 28, cy = y + 2;
+    if (cy < listBottomCss) { rrect(WX(120 - w / 2), WY(cy), WS(w), WS(33.5f), WS(14), 0xFFFF, 26); wTextMidC(W22R, b, 120, cy, 33.5f, C_SOFT); }
   }
   listClip(WS_TODO); apClock();
 }
-static float todoContent() { int ix[24]; int r = todoOrder(ix), n = r >> 8, nd = n - (r & 255); return n * L_PITCH + (nd ? 33 : 0) + ((NV.ntodo && !(r & 255)) ? 56 : 0); }
+static float todoContent() { int ix[24]; int r = todoOrder(ix), n = r >> 8, nd = n - (r & 255); return n * L_PITCH + (nd ? 38 : 0) + ((NV.ntodo && !(r & 255)) ? 62 : 0); }
 static void tapWTodo(int x, int y) {
-  if (y >= WY(230)) { if (inR(x, y, 8, 236, 224, 40)) toast("เพิ่มงานด้วยเสียงในมือถือนะ"); return; }
+  if (y >= WY(221)) { if (inR(x, y, 8, 228, 224, 48)) toast("เพิ่มงานด้วยเสียงในมือถือนะ"); return; }
   int ix[24], r = todoOrder(ix), nOpen = r & 255, n = r >> 8; float sc = listScroll / 1.5f, yy = L_TOP - sc;
-  if (NV.ntodo && !nOpen) yy += 56;
-  for (int k = 0; k < n; k++, yy += L_PITCH) if (y >= WY(yy) && y < WY(yy + 40)) {
+  if (NV.ntodo && !nOpen) yy += 62;
+  for (int k = 0; k < n; k++, yy += L_PITCH) if (y >= WY(yy) && y < WY(yy + ROW_HC)) {
     NetTodo &t = NV.todo[ix[k]]; t.done = !t.done; pt_netCmd(NC_TODO, t.id); if (t.done) pt_beep(1175, 80);
     if (t.done) { P.stars++; dirtyFlag = true; }
     return;
   }
-  if (n - nOpen && y >= WY(yy + 2) && y < WY(yy + 31)) { pt_netCmd(NC_TODO_CLR, 0); int w = 0; for (int i = 0; i < NV.ntodo; i++) if (!NV.todo[i].done) NV.todo[w++] = NV.todo[i]; NV.ntodo = w; }
+  if (n - nOpen && y >= WY(yy + 2) && y < WY(yy + 36)) { pt_netCmd(NC_TODO_CLR, 0); int w = 0; for (int i = 0; i < NV.ntodo; i++) if (!NV.todo[i].done) NV.todo[w++] = NV.todo[i]; NV.ntodo = w; }
 }
 
 // ======================= schedule =======================
 static int schedOff = 0;   // days from today
 static void drawWSched() {
-  listBottomCss = 230; blitShell(WS_SCHED);
+  listBottomCss = 221; blitShell(WS_SCHED);
   char k[12], b[96], lb[96], td[12]; dkeyOff(schedOff, k); dkeyOff(0, td);
   int yy, m, d; civil(localDay() + schedOff, yy, m, d); int wd = (weekday() + schedOff % 7 + 7) % 7;
   snprintf(lb, sizeof lb, "%s %d %s", WD[wd], d, MON[m - 1]);
-  int lw = textW(W22R, lb), cw = schedOff == 0 ? textW(W16, "วันนี้") + WS(12) : 0, tot = lw + (cw ? cw + WS(6) : 0), x0 = WX(120) - tot / 2;
+  int lw = textW(W27, lb), cw = schedOff == 0 ? textW(W21, "วันนี้") + WS(12) : 0, tot = lw + (cw ? cw + WS(6) : 0), x0 = WX(120) - tot / 2;
+  if (tot > WS(112)) { snprintf(lb, sizeof lb, "%d %s", d, MON[m - 1]); lw = textW(W27, lb); tot = lw + (cw ? cw + WS(6) : 0); x0 = WX(120) - tot / 2; }
   SItem it[40]; int n = schedItems(k, it, 40);
-  float L0 = 86, sc = listScroll / 1.5f;
-  if (!n) wTextMidC(W20, "ไม่มีนัด", 120, L0 + 16, 19.5f, C_MU);
+  float L0 = 102, sc = listScroll / 1.5f;
+  if (!n) wTextMidC(W24, "ไม่มีนัด", 120, L0 + 16, 24, C_MU);
   char nowS[6]; uint32_t ls = localSec(); snprintf(nowS, 6, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
   for (int i = 0; i < n; i++) {
-    float y = L0 + i * L_PITCH - sc; if (y > listBottomCss || y + 40 < L0) continue;
+    float y = L0 + i * L_PITCH - sc; if (y > listBottomCss || y + ROW_HC < L0) continue;
     SItem &e = it[i]; bool past = strcmp(k, td) < 0 || (!strcmp(k, td) && e.tm[0] && strcmp(e.tm, nowS) < 0); uint8_t al = past ? 115 : 255;
-    rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, past ? 9 : 20);
+    rrect(WX(8), WY(y), WS(224), WS(ROW_HC), WS(12), 0xFFFF, past ? 9 : 20);
     int tx = WX(16);
-    if (e.tm[0]) tx += wTextMid(WB22, e.tm, tx, y, 40, APPC[AP_SCHED], al) + WS(8);
-    else tx += wTextMid(W18, "ทั้งวัน", tx, y, 40, APPC[AP_SCHED], al) + WS(8);
-    ellip(W21, e.t, WX(184) - tx, b, sizeof b); int ew = wTextMid(W21, b, tx, y, 40, C_TX, al);
-    if (past) rect(tx, WY(y + 20) + 1, ew, 2, C_TX, al);
-    if (e.ev >= 0) mask(MK_TRASH, WX(192 + 16) - 13, WY(y + 20) - 13, C_DIM, al);
-    else sicon(SE_CAL, WX(208) - 8, WY(y + 20) - 8);
+    if (e.tm[0]) tx += wTextMid(WB28, e.tm, tx, y, ROW_HC, APPC[AP_SCHED], al) + WS(9);
+    else tx += wTextMid(W21, "ทั้งวัน", tx, y, ROW_HC, APPC[AP_SCHED], al) + WS(9);
+    ellip(W27, e.t, WX(184) - tx, b, sizeof b); int ew = wTextMid(W27, b, tx, y, ROW_HC, C_TX, al);
+    if (past) rect(tx, WY(y + 25) + 1, ew, 2, C_TX, al);
+    if (e.ev >= 0) mask(MK_TRASH, WX(206) - 15, WY(y + 25) - 15, C_DIM, al);
+    else sicon(SE_CAL, WX(206) - 10, WY(y + 25) - 10);
   }
   blitShell(WS_SCHED, 0, (int)lroundf(L0 * 1.5f)); blitShell(WS_SCHED, (int)lroundf(listBottomCss * 1.5f), 426);
-  wTextMid(W22R, lb, x0, 40, 40, C_TX);
-  if (cw) { int cx = x0 + lw + WS(6); rrect(cx, WY(51.8f), cw, WS(16.3f), WS(7), APPC[AP_SCHED]); wTextMid(W16, "วันนี้", cx + WS(6), 40, 40, C_DARK); }
+  wTextMid(W27, lb, x0, 47, 48, C_TX);
+  if (cw) { int cx = x0 + lw + WS(6); rrect(cx, WY(71 - 11), cw, WS(22), WS(7), APPC[AP_SCHED]); wTextMid(W21, "วันนี้", cx + WS(6), 47, 48, C_DARK); }
   apClock();
 }
 static int schedCount() { char k[12]; dkeyOff(schedOff, k); SItem it[40]; return schedItems(k, it, 40); }
 static void tapWSched(int x, int y) {
-  if (inR(x, y, 8, 40, 40, 40)) { if (schedOff > -7) schedOff--; listScroll = 0; return; }
-  if (inR(x, y, 192, 40, 40, 40)) { if (schedOff < 14) schedOff++; listScroll = 0; return; }
-  if (inR(x, y, 54, 40, 132, 40)) { schedOff = 0; listScroll = 0; return; }
-  if (y >= WY(230)) { if (inR(x, y, 8, 236, 224, 40)) toast("เพิ่มนัดด้วยเสียงในมือถือนะ"); return; }
-  if (x < WX(188)) return;
+  if (inR(x, y, 8, 47, 48, 48)) { if (schedOff > -7) schedOff--; listScroll = 0; return; }
+  if (inR(x, y, 184, 47, 48, 48)) { if (schedOff < 14) schedOff++; listScroll = 0; return; }
+  if (inR(x, y, 62, 47, 116, 48)) { schedOff = 0; listScroll = 0; return; }
+  if (y >= WY(221)) { if (inR(x, y, 8, 228, 224, 48)) toast("เพิ่มนัดด้วยเสียงในมือถือนะ"); return; }
+  if (x < WX(184)) return;
   char k[12]; dkeyOff(schedOff, k); SItem it[40]; int n = schedItems(k, it, 40);
   float sc = listScroll / 1.5f;
-  for (int i = 0; i < n; i++) { float yy = 86 + i * L_PITCH - sc; if (y >= WY(yy) && y < WY(yy + 40)) {
+  for (int i = 0; i < n; i++) { float yy = 102 + i * L_PITCH - sc; if (y >= WY(yy) && y < WY(yy + ROW_HC)) {
     if (it[i].ev < 0) { toast("นัดจากปฏิทิน แก้ได้ในปฏิทินมือถือ"); return; }
     int j0 = it[i].ev; pt_netCmd(NC_EV_DEL, NV.ev[j0].id); for (int j = j0; j < NV.nev - 1; j++) NV.ev[j] = NV.ev[j + 1]; NV.nev--; pt_beep(660, 60); return; } }
 }
@@ -312,38 +316,38 @@ static void drawWWater() {
   blitShell(WS_WATER);
   int v = NV.waterToday, g = NV.waterGoal > 0 ? NV.waterGoal : 2000, cup = NV.waterCup > 0 ? NV.waterCup : 250; char b[48];
   float pc = v >= g ? 1 : (float)v / g;
-  // cup fill: inside of .acup (border 3, no top border, radius 0 0 14 14) height pc
-  { float ix = 17, iw = 48, ib = 113, ih = 67 * pc; int x0 = WX(ix), x1 = WX(ix + iw), y1 = WY(ib), y0 = WY(ib - ih), rad = WS(11);
-    for (int y = y0; y < y1; y++) { float t = (float)(y - WY(46)) / (y1 - WY(46)); uint16_t c = RGB(95 - (int)(48 * t), 211 - (int)(68 * t), 255 - (int)(31 * t));
+  // cup fill: inside of .acup [14,57.2,56,64] (border 3, no top border, radius 0 0 14 14)
+  { float ix = 17, iw = 50, ib = 118.2f, ih = 61 * pc; int x0 = WX(ix), x1 = WX(ix + iw), y1 = WY(ib), y0 = WY(ib - ih), rad = WS(11);
+    for (int y = y0; y < y1; y++) { float t = (float)(y - WY(57)) / (y1 - WY(57)); uint16_t c = RGB(95 - (int)(48 * t), 211 - (int)(68 * t), 255 - (int)(31 * t));
       int dy = y1 - 1 - y, in = dy < rad ? rad - (int)sqrtf((float)(rad * rad - (rad - dy) * (rad - dy))) : 0; rect(x0 + in, y, x1 - x0 - 2 * in, 1, c); } }
-  snprintf(b, sizeof b, "%d", v); text(WD51, b, WX(82), WY(48.4f) + (int)lroundf((51 - 1.511f * 51) / 2), 0xFFFF);
-  snprintf(b, sizeof b, "จาก %d มล.", g); wTextMid(W18, b, WX(82), 82.4f, 15.6f, C_MU);
-  if (v >= g) wTextMid(W18, "ครบแล้ว เยี่ยม!", WX(82), 98, 15.6f, RGB(143, 224, 168)); else { snprintf(b, sizeof b, "อีก %d มล.", g - v); wTextMid(W18, b, WX(82), 98, 15.6f, C_MU); }
-  snprintf(b, sizeof b, "+%d", cup); wTextMidC(WB25, b, 8 + 43, 122, 46, C_DARK);
-  wTextMidC(W21, "แก้ว", 100 + 43, 122 + 23 - 15.4f, 15.4f, C_TX); snprintf(b, sizeof b, "%d", cup); wTextMidC(W21, b, 100 + 43, 122 + 23, 15.4f, C_TX);
-  // 7-day chart
+  snprintf(b, sizeof b, "%d", v); text(WD54, b, WX(82), WY(53) + (int)lroundf((54 - 1.511f * 54) / 2), 0xFFFF);
+  snprintf(b, sizeof b, "จาก %d มล.", g); wTextMid(W21, b, WX(82), 89, 18.2f, C_MU);
+  if (v >= g) wTextMid(W21, "ครบแล้ว เยี่ยม!", WX(82), 107.2f, 18.2f, RGB(143, 224, 168)); else { snprintf(b, sizeof b, "อีก %d มล.", g - v); wTextMid(W21, b, WX(82), 107.2f, 18.2f, C_MU); }
+  snprintf(b, sizeof b, "+%d", cup); wTextMidC(WB30, b, 8 + 41, 132.4f, 50, C_DARK);
+  wTextMidC(W25, "แก้ว", 96 + 41, 132.4f + 25 - 18.7f, 18.7f, C_TX); snprintf(b, sizeof b, "%d", cup); wTextMidC(W25, b, 96 + 41, 132.4f + 25, 18.7f, C_TX);
+  // 7-day chart: columns [12 + i*31.57, 189.4, 26.6, 31.6], bar bottom 202.1, label 204.1 (13px)
   int wd0 = weekday();
   for (int i = 0; i < 7; i++) {
     int dv = NV.wlog[i]; float cx = 12 + i * 31.57f, h = dv * 100 / g; if (h < 4) h = 4; if (h > 100) h = 100;
-    float bh = 0.56f * h, bx = cx + (26.6f - 18.6f) / 2;   // .acol i height % of the 56px column, bottom at 215
-    rrect(WX(bx), WY(215 - bh), WS(18.6f), WY(215) - WY(215 - bh), WS(3), dv >= g ? APPC[AP_WATER] : RGB(58, 74, 154));
-    rect(WX(bx), WY(215) - WS(3) / 2, WS(18.6f), WS(3) / 2, dv >= g ? APPC[AP_WATER] : RGB(58, 74, 154));
-    wTextMidC(W15, TH_D[(wd0 - 6 + i + 14) % 7], cx + 13.3f, 217, 13, i == 6 ? 0xFFFF : C_DIM);
+    float bh = 0.316f * h, bx = cx + (26.6f - 18.6f) / 2, bb = 202.1f;
+    rrect(WX(bx), WY(bb - bh), WS(18.6f), WY(bb) - WY(bb - bh), WS(3), dv >= g ? APPC[AP_WATER] : RGB(58, 74, 154));
+    rect(WX(bx), WY(bb) - WS(3) / 2, WS(18.6f), WS(3) / 2, dv >= g ? APPC[AP_WATER] : RGB(58, 74, 154));
+    wTextMidC(W20, TH_D[(wd0 - 6 + i + 14) % 7], cx + 13.3f, 204.1f, 16.9f, i == 6 ? 0xFFFF : C_DIM);
   }
-  snprintf(b, sizeof b, "เป้า %g ลิตร", g / 1000.0); wTextMidC(W21, b, 120, 236, 40, C_TX);
+  snprintf(b, sizeof b, "เป้า %g ลิตร", g / 1000.0); wTextMidC(W25, b, 120, 228, 48, C_TX);
   apClock();
 }
 static void tapWWater(int x, int y) {
   int g = NV.waterGoal > 0 ? NV.waterGoal : 2000, cup = NV.waterCup > 0 ? NV.waterCup : 250;
-  if (inR(x, y, 8, 122, 86, 46)) {
+  if (inR(x, y, 8, 132.4f, 82, 50)) {
     int before = NV.waterToday; NV.waterToday += cup; NV.wlog[6] = NV.waterToday; pt_netCmd(NC_WATER, "1");
     if (NV.waterToday >= g && before < g) { pt_beep(1047, 120); pt_beep(1319, 200); toast("ดื่มน้ำครบเป้าหมายวันนี้แล้ว!"); P.stars++; dirtyFlag = true; } else pt_beep(880, 60);
     return;
   }
-  if (inR(x, y, 100, 122, 86, 46)) { int i = 0; while (i < 4 && CUPS[i] != cup) i++; NV.waterCup = CUPS[(i + 1) % 4]; char a[8]; snprintf(a, 8, "%d", NV.waterCup); pt_netCmd(NC_CUP, a); return; }
-  if (inR(x, y, 192, 122, 40, 40)) { NV.waterToday = NV.waterToday > cup ? NV.waterToday - cup : 0; NV.wlog[6] = NV.waterToday; pt_netCmd(NC_WATER, "-1"); return; }
-  if (inR(x, y, 8, 236, 40, 40)) { NV.waterGoal = g - 250 < 500 ? 500 : g - 250; pt_netCmd(NC_GOAL, "-250"); return; }
-  if (inR(x, y, 192, 236, 40, 40)) { NV.waterGoal = g + 250 > 6000 ? 6000 : g + 250; pt_netCmd(NC_GOAL, "250"); return; }
+  if (inR(x, y, 96, 132.4f, 82, 50)) { int i = 0; while (i < 4 && CUPS[i] != cup) i++; NV.waterCup = CUPS[(i + 1) % 4]; char a[8]; snprintf(a, 8, "%d", NV.waterCup); pt_netCmd(NC_CUP, a); return; }
+  if (inR(x, y, 184, 132.4f, 48, 48)) { NV.waterToday = NV.waterToday > cup ? NV.waterToday - cup : 0; NV.wlog[6] = NV.waterToday; pt_netCmd(NC_WATER, "-1"); return; }
+  if (inR(x, y, 8, 228, 48, 48)) { NV.waterGoal = g - 250 < 500 ? 500 : g - 250; pt_netCmd(NC_GOAL, "-250"); return; }
+  if (inR(x, y, 184, 228, 48, 48)) { NV.waterGoal = g + 250 > 6000 ? 6000 : g + 250; pt_netCmd(NC_GOAL, "250"); return; }
 }
 
 // ======================= alarm =======================
@@ -353,20 +357,20 @@ static void daysTxt(uint8_t m, char *o) {
 }
 static int alOrder(int *ix) { int n = NV.nal; for (int i = 0; i < n; i++) ix[i] = i; for (int a = 1; a < n; a++) for (int c = a; c > 0 && strcmp(NV.al[ix[c - 1]].tm, NV.al[ix[c]].tm) > 0; c--) { int t = ix[c]; ix[c] = ix[c - 1]; ix[c - 1] = t; } return n; }
 static void drawWAlarm() {
-  listBottomCss = 230; blitShell(WS_ALARM);
+  listBottomCss = 221; blitShell(WS_ALARM);
   int ix[12], n = alOrder(ix); float sc = listScroll / 1.5f; char b[96], d[48];
   if (!n) emptyMsg("ยังไม่ได้ตั้งปลุก\nพูดว่า \"ปลุกหกโมงครึ่ง\"\nหรือกด +");
   for (int i = 0; i < n; i++) {
-    float y = L_TOP + i * 55.9f - sc; if (y > listBottomCss || y + 51 < L_TOP) continue;
+    float y = L_TOP + i * 71.4f - sc; if (y > listBottomCss || y + 65.4f < L_TOP) continue;
     NetAl &a = NV.al[ix[i]]; uint8_t al = a.on ? 255 : 128;
-    rrect(WX(8), WY(y), WS(224), WS(50.9f), WS(12), 0xFFFF, a.on ? 20 : 10);
-    text(WD39, a.tm, WX(16), WY(y + 4) + (int)lroundf((26 * 1.1f - 1.511f * 26) * 0.75f), 0xFFFF, al);
-    daysTxt(a.days, d); snprintf(b, sizeof b, "%s%s%s", a.l, a.l[0] ? " · " : "", d); char e[96]; ellip(W16, b, WS(158), e, sizeof e);
-    wText(W16, e, 16, y + 32.6f, 11, 1.3f, C_MU, al);
-    // switch 42x24
-    int sx = WX(182), sy = WY(y + 13.4f), sw = WS(42), sh = WS(24);
+    rrect(WX(8), WY(y), WS(224), WS(65.4f), WS(12), 0xFFFF, a.on ? 20 : 10);
+    text(WD48, a.tm, WX(18), WY(y + 6) + (int)lroundf((32 * 1.1f - 1.511f * 32) * 0.75f), 0xFFFF, al);
+    daysTxt(a.days, d); snprintf(b, sizeof b, "%s%s%s", a.l, a.l[0] ? " · " : "", d); char e[96]; ellip(W21, b, WS(146), e, sizeof e);
+    wText(W21, e, 18, y + 41.2f, 14, 1.3f, C_MU, al);
+    // switch 50x28
+    int sx = WX(172), sy = WY(y + 18.7f), sw = WS(50), sh = WS(28);
     rrect(sx, sy, sw, sh, sh / 2, a.on ? APPC[AP_ALARM] : RGB(58, 65, 128), al);
-    disc(sx + WS(a.on ? 21 + 9 : 3 + 9), sy + sh / 2, WS(9), a.on ? 0xFFFF : C_SOFT, al);
+    disc(sx + WS(a.on ? 25 + 11 : 3 + 11), sy + sh / 2, WS(11), a.on ? 0xFFFF : C_SOFT, al);
   }
   listClip(WS_ALARM); apClock();
 }
@@ -377,33 +381,33 @@ static void openAlEdit(int i) {
   go(SC_ALEDIT);
 }
 static void tapWAlarm(int x, int y) {
-  if (y >= WY(230)) { if (inR(x, y, 192, 236, 40, 40)) openAlEdit(-1); else if (inR(x, y, 8, 236, 178, 40)) toast("ตั้งปลุกด้วยเสียงในมือถือ หรือกด +"); return; }
+  if (y >= WY(221)) { if (inR(x, y, 184, 228, 48, 48)) openAlEdit(-1); else if (inR(x, y, 8, 228, 170, 48)) toast("ตั้งปลุกด้วยเสียงในมือถือ หรือกด +"); return; }
   int ix[12], n = alOrder(ix); float sc = listScroll / 1.5f;
-  for (int i = 0; i < n; i++) { float yy = L_TOP + i * 55.9f - sc; if (y >= WY(yy) && y < WY(yy + 50.9f)) {
+  for (int i = 0; i < n; i++) { float yy = L_TOP + i * 71.4f - sc; if (y >= WY(yy) && y < WY(yy + 65.4f)) {
     NetAl &a = NV.al[ix[i]];
-    if (x >= WX(176)) { a.on = !a.on; pt_netCmd(NC_AL_TOG, a.id); pt_beep(a.on ? 988 : 660, 50); } else openAlEdit(ix[i]);
+    if (x >= WX(166)) { a.on = !a.on; pt_netCmd(NC_AL_TOG, a.id); pt_beep(a.on ? 988 : 660, 50); } else openAlEdit(ix[i]);
     return; } }
 }
 static void drawWAlEdit() {
   bool ex = aeId[0]; blitShell(ex ? WS_ALARMED2 : WS_ALARMED); char b[8];
-  snprintf(b, 8, "%02d", aeH); { int w = textW(WD66, b); text(WD66, b, WX(58.1f + 24.3f) - w / 2, WY(94) + (int)lroundf((66 - 1.511f * 66) / 2), 0xFFFF); }
-  snprintf(b, 8, "%02d", aeM); { int w = textW(WD66, b); text(WD66, b, WX(133.3f + 24.3f) - w / 2, WY(94) + (int)lroundf((66 - 1.511f * 66) / 2), 0xFFFF); }
+  snprintf(b, 8, "%02d", aeH); { int w = textW(WD69, b); text(WD69, b, WX(55.9f + 25.4f) - w / 2, WY(89.5f) + (int)lroundf((69 - 1.511f * 69) / 2), 0xFFFF); }
+  snprintf(b, 8, "%02d", aeM); { int w = textW(WD69, b); text(WD69, b, WX(133.3f + 25.4f) - w / 2, WY(89.5f) + (int)lroundf((69 - 1.511f * 69) / 2), 0xFFFF); }
   for (int i = 0; i < 7; i++) {
     float bx = 8 + i * 32.43f; bool on = aeDays >> i & 1;
-    if (on) rrect(WX(bx), WY(198), WS(29.4f), WS(32), WS(9), RGB(255, 209, 102), 72);
-    wTextMidC(W18, TH_D[i], bx + 14.7f, 198, 32, on ? RGB(255, 209, 102) : C_DIM);
+    if (on) rrect(WX(bx), WY(185), WS(29.4f), WS(36), WS(9), RGB(255, 209, 102), 72);
+    wTextMidC(W22R, TH_D[i], bx + 14.7f, 185, 36, on ? RGB(255, 209, 102) : C_DIM);
   }
   apClock();
 }
 static void tapWAlEdit(int x, int y) {
   bool ex = aeId[0];
-  if (inR(x, y, 62.4f, 52, 40, 40)) { aeH = (aeH + 1) % 24; return; }
-  if (inR(x, y, 62.4f, 140, 40, 40)) { aeH = (aeH + 23) % 24; return; }
-  if (inR(x, y, 137.6f, 52, 40, 40)) { aeM = (aeM + 5) % 60; return; }
-  if (inR(x, y, 137.6f, 140, 40, 40)) { aeM = (aeM + 55) % 60; return; }
-  for (int i = 0; i < 7; i++) if (inR(x, y, 8 + i * 32.43f, 198, 29.4f, 32)) { uint8_t m = aeDays ^ (1 << i); if (m) aeDays = m; return; }
-  if (ex && inR(x, y, 8, 236, 40, 40)) { pt_netCmd(NC_AL_DEL, aeId); for (int i = 0; i < NV.nal; i++) if (!strcmp(NV.al[i].id, aeId)) { NV.al[i] = NV.al[--NV.nal]; break; } go(SC_ALARM); return; }
-  bool cancel = ex ? inR(x, y, 54, 236, 86, 40) : inR(x, y, 8, 236, 109, 40), save = ex ? inR(x, y, 146, 236, 86, 40) : inR(x, y, 123, 236, 109, 40);
+  if (inR(x, y, 56, 44, 50, 46)) { aeH = (aeH + 1) % 24; return; }
+  if (inR(x, y, 56, 134, 50, 46)) { aeH = (aeH + 23) % 24; return; }
+  if (inR(x, y, 134, 44, 50, 46)) { aeM = (aeM + 5) % 60; return; }
+  if (inR(x, y, 134, 134, 50, 46)) { aeM = (aeM + 55) % 60; return; }
+  for (int i = 0; i < 7; i++) if (inR(x, y, 8 + i * 32.43f, 185, 29.4f, 36)) { uint8_t m = aeDays ^ (1 << i); if (m) aeDays = m; return; }
+  if (ex && inR(x, y, 8, 228, 48, 48)) { pt_netCmd(NC_AL_DEL, aeId); for (int i = 0; i < NV.nal; i++) if (!strcmp(NV.al[i].id, aeId)) { NV.al[i] = NV.al[--NV.nal]; break; } go(SC_ALARM); return; }
+  bool cancel = ex ? inR(x, y, 62, 228, 82, 48) : inR(x, y, 8, 228, 109, 48), save = ex ? inR(x, y, 150, 228, 82, 48) : inR(x, y, 123, 228, 109, 48);
   if (cancel) { go(SC_ALARM); return; }
   if (save) {
     char a[64], tm[6]; snprintf(tm, 6, "%02d:%02d", aeH, aeM); snprintf(a, sizeof a, "%s|%s|%d", aeId, tm, aeDays); pt_netCmd(NC_AL_SAVE, a);
@@ -433,36 +437,38 @@ static void fmtT(uint32_t ms, bool cs, char *o) { uint32_t s = ms / 1000, h = s 
 static void webTimerTick() { if (TM.cd && TM.run && cdMs() == 0) { TM.run = 0; TM.cdLeft = TM.cdDur; startRing("⏱ หมดเวลาแล้ว!"); } }
 static void drawWTimer() {
   blitShell(TM.cd ? WS_TIMER_CD : WS_TIMER_SW); char b[24];
-  for (int i = 0; i < 2; i++) { bool on = TM.cd == i; if (on) rrect(WX(11 + i * 109), WY(43), WS(109), WS(32), WS(9), APPC[AP_TIMER]);
-    wTextMidC(on ? WB20 : W20, i ? "นับถอยหลัง" : "จับเวลา", 11 + i * 109 + 54.5f, 43, 32, on ? C_DARK : C_MU); }
+  for (int i = 0; i < 2; i++) { bool on = TM.cd == i; if (on) rrect(WX(11 + i * 109), WY(50), WS(109), WS(38), WS(9), APPC[AP_TIMER]);
+    wTextMidC(on ? WB24 : W24, i ? "นับถอยหลัง" : "จับเวลา", 11 + i * 109 + 54.5f, 50, 38, on ? C_DARK : C_MU); }
   if (TM.cd) fmtT(cdMs(), false, b); else fmtT(swMs(), true, b);
-  { float top = 84, h = TM.cd ? 94 : 114; int w = textW(WD69, b); text(WD69, b, WX(120) - w / 2, WY(top + h / 2) - (int)lroundf(69 * 1.511f / 2), 0xFFFF); }
+  { float top = 98, h = TM.cd ? 72.8f : 94; int w = textW(WD84, b); text(WD84, b, WX(120) - w / 2, WY(top + h / 2) - (int)lroundf(84 * 1.511f / 2), 0xFFFF); }
+  float by = TM.cd ? 232.8f : 226;
   if (TM.cd) {
     static const int PRE[4] = {1, 3, 5, 10};
-    for (int i = 0; i < 4; i++) { bool on = TM.cdDur == (uint32_t)PRE[i] * 60; float bx = 54 + i * 34;
-      if (on) rrect(WX(bx), WY(184), WS(30), WS(40), WS(12), APPC[AP_TIMER]);
-      snprintf(b, sizeof b, "%d", PRE[i]); wTextMidC(WD24, b, bx + 15, 184, 40, on ? C_DARK : C_TX); }
+    for (int i = 0; i < 4; i++) { bool on = TM.cdDur == (uint32_t)PRE[i] * 60; float bx = 62 + i * 30;
+      if (on) rrect(WX(bx), WY(177.8f), WS(26), WS(48), WS(12), APPC[AP_TIMER]);
+      snprintf(b, sizeof b, "%d", PRE[i]); wTextMidC(WD30, b, bx + 13, 177.8f, 48, on ? C_DARK : C_TX); }
   } else {
-    for (int i = 0; i < 2 && i < TM.nl; i++) { char t[24], l[40]; fmtT(TM.laps[i], true, t); snprintf(l, sizeof l, "รอบ %d  %s", TM.nl - i, t); wTextMidC(WB18, l, 120, 204 + i * 15.6f, 15.6f, C_MU); }
+    for (int i = 0; i < 1 && i < TM.nl; i++) { char t[24], l[40]; fmtT(TM.laps[i], true, t); snprintf(l, sizeof l, "รอบ %d  %s", TM.nl - i, t); wTextMidC(WB22, l, 120, 199, 20, C_MU); }
   }
-  wTextMidC(WB25, TM.run ? "หยุด" : "เริ่ม", 123 + 54.5f, 230, 46, C_DARK);
-  wTextMidC(W25, !TM.cd && TM.run ? "รอบ" : "รีเซ็ต", 8 + 54.5f, 230, 46, C_TX);
+  wTextMidC(WB30, TM.run ? "หยุด" : "เริ่ม", 123 + 54.5f, by, 50, C_DARK);
+  wTextMidC(W30, !TM.cd && TM.run ? "รอบ" : "รีเซ็ต", 8 + 54.5f, by, 50, C_TX);
   apClock();
 }
 static void tapWTimer(int x, int y) {
-  for (int i = 0; i < 2; i++) if (inR(x, y, 11 + i * 109, 43, 109, 32)) { if (TM.run) { toast("หยุดก่อนแล้วค่อยสลับ"); return; } TM.cd = i; return; }
+  float by = TM.cd ? 232.8f : 226;
+  for (int i = 0; i < 2; i++) if (inR(x, y, 11 + i * 109, 47, 109, 44)) { if (TM.run) { toast("หยุดก่อนแล้วค่อยสลับ"); return; } TM.cd = i; return; }
   if (TM.cd) {
     static const int PRE[4] = {1, 3, 5, 10};
-    for (int i = 0; i < 4; i++) if (inR(x, y, 54 + i * 34, 184, 30, 40)) { if (TM.run) return; TM.cdDur = TM.cdLeft = PRE[i] * 60; return; }
-    if (inR(x, y, 8, 184, 40, 40)) { if (TM.run) return; TM.cdDur = TM.cdDur > 120 ? TM.cdDur - 60 : 60; TM.cdLeft = TM.cdDur; return; }
-    if (inR(x, y, 192, 184, 40, 40)) { if (TM.run) return; TM.cdDur = TM.cdDur + 60 > 36000 ? 36000 : TM.cdDur + 60; TM.cdLeft = TM.cdDur; return; }
+    for (int i = 0; i < 4; i++) if (inR(x, y, 60 + i * 30, 177.8f, 30, 48)) { if (TM.run) return; TM.cdDur = TM.cdLeft = PRE[i] * 60; return; }
+    if (inR(x, y, 8, 177.8f, 48, 48)) { if (TM.run) return; TM.cdDur = TM.cdDur > 120 ? TM.cdDur - 60 : 60; TM.cdLeft = TM.cdDur; return; }
+    if (inR(x, y, 184, 177.8f, 48, 48)) { if (TM.run) return; TM.cdDur = TM.cdDur + 60 > 36000 ? 36000 : TM.cdDur + 60; TM.cdLeft = TM.cdDur; return; }
   }
-  if (inR(x, y, 123, 230, 109, 46)) {
+  if (inR(x, y, 123, by, 109, 50)) {
     if (!TM.cd) { if (TM.run) { TM.acc = swMs(); TM.run = 0; } else { TM.t0 = pt_ms(); TM.run = 1; } }
     else { if (TM.run) { TM.cdLeft = (cdMs() + 500) / 1000; TM.run = 0; } else { if (!TM.cdLeft) TM.cdLeft = TM.cdDur; TM.cdEnd = pt_ms() + TM.cdLeft * 1000; TM.run = 1; } }
     pt_beep(880, 40); return;
   }
-  if (inR(x, y, 8, 230, 109, 46)) {
+  if (inR(x, y, 8, by, 109, 50)) {
     if (!TM.cd) { if (TM.run) { memmove(TM.laps + 1, TM.laps, 29 * 4); TM.laps[0] = swMs(); if (TM.nl < 30) TM.nl++; } else { TM.acc = 0; TM.nl = 0; } }
     else { TM.run = 0; TM.cdLeft = TM.cdDur; }
     return;
@@ -487,29 +493,29 @@ static void drawWWifi() {
   float sc = listScroll / 1.5f; char b[96];
   float y = L_TOP + 2 - sc;
   // status row
-  rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, 20);
+  rrect(WX(8), WY(y), WS(224), WS(ROW_HC), WS(12), 0xFFFF, 20);
   const char *st = NV.setupBusy ? NV.portalMsg : NV.scanning ? "กำลังค้นหา Wi-Fi…" : NV.portalMsg[0] ? NV.portalMsg : NV.wifi == 2 ? "เชื่อมต่ออยู่" : "เลือก Wi-Fi แล้วใส่รหัส";
-  char e[96]; ellip(W18, st, WS(150), e, sizeof e); wTextMid(W18, e, WX(16), y, 40, NV.wifi == 3 && !NV.setupBusy ? RGB(255, 180, 164) : C_SOFT);
-  textR(W18, "ค้นหาใหม่ ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]);
+  char e[96]; ellip(W21, st, WS(140), e, sizeof e); wTextMid(W21, e, WX(16), y, ROW_HC, NV.wifi == 3 && !NV.setupBusy ? RGB(255, 180, 164) : C_SOFT);
+  linkR("ค้นหาใหม่ ›", y, APPC[AP_SCHED]);
   y += L_PITCH + 4;
   for (int i = 0; i < NV.nap; i++, y += L_PITCH) {
-    if (y > listBottomCss || y + 40 < L_TOP) continue;
+    if (y > listBottomCss || y + ROW_HC < L_TOP) continue;
     NetAP &a = NV.ap[i]; bool cur = NV.wifi == 2 && !strcmp(a.ssid, NV.ssid);
-    rrect(WX(8), WY(y), WS(224), WS(40), WS(12), cur ? RGB(143, 224, 168) : 0xFFFF, cur ? 40 : 20);
-    ellip(W21, a.ssid, WS(140), b, sizeof b);
-    if (cur) { wText(W21, b, 16, y + 3, 14, 1.3f, C_TX); wText(W16, "เชื่อมต่ออยู่ · จำรหัสแล้ว", 16, y + 22, 11, 1.3f, RGB(143, 224, 168)); }
-    else wTextMid(W21, b, WX(16), y, 40, C_TX);
-    if (a.lock) lockIcon(WX(178), WY(y + 20) - 10, C_MU);
-    bars(WX(196), WY(y + 20) - 13, a.rssi, C_TX);
+    rrect(WX(8), WY(y), WS(224), WS(ROW_HC), WS(12), cur ? RGB(143, 224, 168) : 0xFFFF, cur ? 40 : 20);
+    ellip(W27, a.ssid, WS(146), b, sizeof b);
+    if (cur) { wText(W27, b, 16, y + 3, 18, 1.25f, C_TX); wText(W21, "ต่ออยู่ · จำรหัสแล้ว", 16, y + 27, 14, 1.25f, RGB(143, 224, 168)); }
+    else wTextMid(W27, b, WX(16), y, ROW_HC, C_TX);
+    if (a.lock) lockIcon(WX(172), WY(y + 25) - 10, C_MU);
+    bars(WX(192), WY(y + 25) - 13, a.rssi, C_TX);
   }
-  if (!NV.nap && !NV.scanning) wTextMidC(W20, "ไม่พบ Wi-Fi · แตะค้นหาใหม่", 120, y + 10, 20, C_MU);
+  if (!NV.nap && !NV.scanning) wTextMidC(W24, "ไม่พบ Wi-Fi · แตะค้นหาใหม่", 120, y + 10, 24, C_MU);
   listClip(WS_SETTINGS); apClock();
 }
 static void tapWWifi(int x, int y) {
   float sc = listScroll / 1.5f, yy = L_TOP + 2 - sc;
-  if (y >= WY(yy) && y < WY(yy + 40)) { if (!NV.scanning && !NV.setupBusy) { NV.portalMsg[0] = 0; pt_netCmd(NC_SCAN, 0); NV.scanning = 1; } return; }
+  if (y >= WY(yy) && y < WY(yy + ROW_HC)) { if (!NV.scanning && !NV.setupBusy) { NV.portalMsg[0] = 0; pt_netCmd(NC_SCAN, 0); NV.scanning = 1; } return; }
   yy += L_PITCH + 4;
-  for (int i = 0; i < NV.nap; i++, yy += L_PITCH) if (y >= WY(yy) && y < WY(yy + 40) && y >= WY(L_TOP)) {
+  for (int i = 0; i < NV.nap; i++, yy += L_PITCH) if (y >= WY(yy) && y < WY(yy + ROW_HC) && y >= WY(L_TOP)) {
     if (NV.setupBusy) return;
     strlcpy(kbSsid, NV.ap[i].ssid, sizeof kbSsid);
     if (!NV.ap[i].lock) { char a[64]; snprintf(a, sizeof a, "%s\x1f", kbSsid); pt_netCmd(NC_WIFI_SET, a); NV.setupBusy = 1; return; }
@@ -523,46 +529,46 @@ static const char *KB_TABS[4] = {"abc", "uvw 123", "#+=", "อื่นๆ"};
 #define KG_X0 10
 #define KG_W 70
 #define KG_H 50
-#define KG_Y0 182
-#define KT_Y 140
-#define KB_Y 384
+#define KG_Y0 184
+#define KT_Y 144
+#define KB_Y 386
 static void kbKey(int x, int y, int w, int h, const char *lab, uint16_t bg, uint8_t al, uint16_t fg, const Font &f) {
   rrect(x + 2, y + 2, w - 4, h - 4, 12, bg, al); int tw = textW(f, lab); text(f, lab, x + w / 2 - tw / 2, y + h / 2 - (int)(f.size * 0.76f), fg);
 }
 static int kbPages() { return kbMode == KB_USER ? 2 : 4; }
 static char kbChar(int pg, int i) { char c = KB_PAGES[pg][i]; if (kbShift && c >= 'a' && c <= 'z') c -= 32; return c; }
 static void drawKb() {
-  blitShell(WS_SETTINGS, 0, 51); rect(4, 62, 360, 375, RGB(17, 20, 56));
+  blitShell(WS_SETTINGS, 0, 64); rect(4, 75, 360, 362, RGB(17, 20, 56));
   const char *title = kbMode == KB_WIFI ? "รหัส Wi-Fi" : kbMode == KB_USER ? "ชื่อผู้ใช้ (เหมือนในเว็บ)" : "PIN 8 หลัก";
   char b[96]; if (kbMode == KB_WIFI) snprintf(b, sizeof b, "%s · %s", title, kbSsid); else strlcpy(b, title, sizeof b);
-  char e[96]; ellip(W18, b, 330, e, sizeof e); text(W18, e, 18, 62, C_MU);
+  char e[96]; ellip(W21, b, 330, e, sizeof e); text(W21, e, 16, 72, C_MU);
   // field
-  rrect(10, 88, 348, 48, 14, 0xFFFF, 26);
+  rrect(10, 96, 348, 44, 14, 0xFFFF, 26);
   int n = strlen(kbBuf), tw, tx;
-  if (kbShow) { tw = textW(WB25, kbBuf); tx = tw > 240 ? 22 - (tw - 240) : 22; text(WB25, kbBuf, tx, 93, C_TX); }
-  else { int slots = kbMode == KB_PIN ? 8 : n; tx = 32; for (int i = 0; i < slots && i < 18; i++) { if (i < n) disc(tx + i * 28, 112, 9, C_TX); else disc(tx + i * 28, 112, 4, C_DIM); } tw = n ? n * 28 - 16 : -8; }
-  if ((pt_ms() / 500) & 1) rect(tx + tw + 3, 97, 3, 30, APPC[AP_TUNA]);
-  if (kbMode != KB_PIN) { rrect(282, 93, 70, 38, 12, 0xFFFF, 34); textC(W20, kbShow ? "ซ่อน" : "ดู", 317, 97, C_SOFT); }
+  if (kbShow) { tw = textW(WB25, kbBuf); tx = tw > 240 ? 22 - (tw - 240) : 22; text(WB25, kbBuf, tx, 99, C_TX); }
+  else { int slots = kbMode == KB_PIN ? 8 : n; tx = 32; for (int i = 0; i < slots && i < 18; i++) { if (i < n) disc(tx + i * 28, 118, 9, C_TX); else disc(tx + i * 28, 118, 4, C_DIM); } tw = n ? n * 28 - 16 : -8; }
+  if ((pt_ms() / 500) & 1) rect(tx + tw + 3, 103, 3, 30, APPC[AP_TUNA]);
+  if (kbMode != KB_PIN) { rrect(282, 100, 72, 36, 12, 0xFFFF, 34); textC(W21, kbShow ? "ซ่อน" : "ดู", 318, 102, C_SOFT); }
   if (kbMode == KB_PIN) {   // number pad 3x4
     static const char *P[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "ลบ", "0", "ตกลง"};
     for (int i = 0; i < 12; i++) {
-      int x = 10 + (i % 3) * 116, y = 150 + (i / 3) * 72; bool ok = i == 11, wd = ok || i == 9;
-      rrect(x, y, 110, 66, 16, ok ? APPC[AP_TODO] : 0xFFFF, ok ? 255 : 26);
+      int x = 10 + (i % 3) * 116, y = 150 + (i / 3) * 71; bool ok = i == 11, wd = ok || i == 9;
+      rrect(x, y, 110, 65, 16, ok ? APPC[AP_TODO] : 0xFFFF, ok ? 255 : 26);
       int w = textW(wd ? WB25 : WD39, P[i]); text(wd ? WB25 : WD39, P[i], x + 55 - w / 2, y + (wd ? 13 : 5), ok ? C_DARK : C_TX);
     }
     return;
   }
   int np = kbPages(), tabW = 348 / np;
   if (kbPage >= np) kbPage = 0;
-  for (int i = 0; i < np; i++) { bool on = kbPage == i; kbKey(10 + i * tabW, KT_Y, tabW, 40, KB_TABS[i], on ? APPC[AP_SCHED] : 0xFFFF, on ? 255 : 22, on ? C_DARK : C_MU, WB20); }
+  for (int i = 0; i < np; i++) { bool on = kbPage == i; kbKey(10 + i * tabW, KT_Y, tabW, 40, KB_TABS[i], on ? APPC[AP_SCHED] : 0xFFFF, on ? 255 : 22, on ? C_DARK : C_MU, WB24); }
   for (int i = 0; i < 20; i++) {
     char c = kbChar(kbPage, i); if (!c || c == ' ') continue;
     char lab[2] = {c, 0}; kbKey(KG_X0 + (i % 5) * KG_W, KG_Y0 + (i / 5) * KG_H, KG_W, KG_H, lab, 0xFFFF, 26, C_TX, WB25);
   }
-  kbKey(10, KB_Y, 70, 50, kbShift ? "ABC" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX, WB20);
-  kbKey(80, KB_Y, 104, 50, "เว้นวรรค", 0xFFFF, 26, C_TX, WB20);
-  kbKey(184, KB_Y, 76, 50, "ลบ", 0xFFFF, 40, C_TX, WB20);
-  kbKey(260, KB_Y, 98, 50, "ตกลง", APPC[AP_TODO], 255, C_DARK, WB20);
+  kbKey(10, KB_Y, 70, 50, kbShift ? "ABC" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX, WB24);
+  kbKey(80, KB_Y, 104, 50, "เว้นวรรค", 0xFFFF, 26, C_TX, WB24);
+  kbKey(184, KB_Y, 76, 50, "ลบ", 0xFFFF, 40, C_TX, WB24);
+  kbKey(260, KB_Y, 98, 50, "ตกลง", APPC[AP_TODO], 255, C_DARK, WB24);
 }
 static void kbAdd(char c) { int n = strlen(kbBuf); int max = kbMode == KB_PIN ? 8 : kbMode == KB_USER ? 16 : 63; if (n < max) { kbBuf[n] = c; kbBuf[n + 1] = 0; } }
 static void kbDel() { int n = strlen(kbBuf); if (n) kbBuf[n - 1] = 0; }
@@ -573,10 +579,10 @@ static void kbOk() {
   char a[64]; snprintf(a, sizeof a, "%s\x1f%s", kbUser, kbBuf); pt_netCmd(NC_LOGIN, a); NV.setupBusy = 1; strcpy(NV.portalMsg, "กำลังเข้าบัญชี…"); listScroll = 0; go(SC_SETTINGS); toast("กำลังเข้าบัญชี…");
 }
 static void tapKb(int x, int y) {
-  if (y < 62) { go(kbMode == KB_WIFI ? SC_WIFI : SC_SETTINGS); return; }
-  if (kbMode != KB_PIN && x >= 282 && y >= 88 && y < 136) { kbShow ^= 1; return; }
+  if (y < 72) { go(kbMode == KB_WIFI ? SC_WIFI : SC_SETTINGS); return; }
+  if (kbMode != KB_PIN && x >= 282 && y >= 96 && y < 140) { kbShow ^= 1; return; }
   if (kbMode == KB_PIN) {
-    if (y < 150) return; int c = (x - 10) / 116, r = (y - 150) / 72; if (c < 0 || c > 2 || r > 3) return; int i = r * 3 + c;
+    if (y < 150) return; int c = (x - 10) / 116, r = (y - 150) / 71; if (c < 0 || c > 2 || r > 3) return; int i = r * 3 + c;
     pt_beep(1200, 10);
     if (i == 9) kbDel(); else if (i == 11) kbOk(); else kbAdd(i == 10 ? '0' : '1' + i);
     return;
@@ -594,82 +600,82 @@ static void tapKb(int x, int y) {
 enum { SR_HEAD, SR_VOL, SR_TAP, SR_BRI, SR_OFF, SR_NWT, SR_NREM, SR_NTASK, SR_VIB, SR_WIFI, SR_SYNC, SR_BATT, SR_ACCT, SR_VER, SR_DIAG, SR_LEAD, SR_CRING, SR_CAL, SR_OTA, SR_LOCK };
 struct SRow { uint8_t k; const char *t; };
 static const SRow SROWS[] = {
-  {SR_HEAD, "เสียง"}, {SR_VOL, "ระดับเสียง"}, {SR_TAP, "เสียงเวลาแตะ"},
-  {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับเมื่อไม่ได้ใช้"}, {SR_LOCK, "ล็อกจอเดี๋ยวนี้"},
-  {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนนัด"}, {SR_LEAD, "เตือนก่อนถึงเวลา"}, {SR_CRING, "ดังเมื่อถึงเวลานัด"}, {SR_NTASK, "เตือนงานตามเวลา"},
-  {SR_HEAD, "การสั่น"}, {SR_VIB, "สั่นเมื่อแจ้งเตือน"},
+  {SR_HEAD, "เสียง"}, {SR_VOL, "เสียง"}, {SR_TAP, "เสียงตอนแตะ"},
+  {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับหลัง"}, {SR_LOCK, "ล็อกจอเลย"},
+  {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนนัด"}, {SR_LEAD, "เตือนก่อน"}, {SR_CRING, "ดังตอนถึงเวลา"}, {SR_NTASK, "เตือนงาน"},
+  {SR_HEAD, "การสั่น"}, {SR_VIB, "การสั่น"},
   {SR_HEAD, "การเชื่อมต่อ"}, {SR_WIFI, "Wi-Fi"}, {SR_SYNC, "ซิงก์ข้อมูล"}, {SR_CAL, "ปฏิทิน"},
   {SR_HEAD, "แบตเตอรี่"}, {SR_BATT, "แบต"},
   {SR_HEAD, "บัญชี"}, {SR_ACCT, "บัญชี"},
-  {SR_HEAD, "ข้อมูลเครื่อง"}, {SR_VER, "เวอร์ชัน"}, {SR_OTA, "อัปเดตผ่าน Wi-Fi"}, {SR_DIAG, "ตรวจระบบ"},
+  {SR_HEAD, "ข้อมูลเครื่อง"}, {SR_VER, "เวอร์ชัน"}, {SR_OTA, "อัปเดต"}, {SR_DIAG, "ตรวจระบบ"},
 };
 #define NSROW (int)(sizeof(SROWS) / sizeof(SROWS[0]))
-static float srY(int i) { float y = L_TOP + 2; for (int k = 0; k < i; k++) y += SROWS[k].k == SR_HEAD ? 22 : L_PITCH; return y; }
+static float srY(int i) { float y = L_TOP + 2; for (int k = 0; k < i; k++) y += SROWS[k].k == SR_HEAD ? 26 : L_PITCH; return y; }
 static bool acctConfirm = false; static uint32_t acctConfirmAt = 0;
-static void swDraw(float x, float y, bool on, uint16_t c, uint8_t al = 255) {   // web .asw 42x24
-  int sx = WX(x), sy = WY(y), sw = WS(42), sh = WS(24);
-  rrect(sx, sy, sw, sh, sh / 2, on ? c : RGB(58, 65, 128), al); disc(sx + WS(on ? 30 : 12), sy + sh / 2, WS(9), on ? 0xFFFF : C_SOFT, al);
+static void swDraw(float x, float y, bool on, uint16_t c, uint8_t al = 255) {   // web .asw (big: 50x28)
+  int sx = WX(x), sy = WY(y), sw = WS(50), sh = WS(28);
+  rrect(sx, sy, sw, sh, sh / 2, on ? c : RGB(58, 65, 128), al); disc(sx + WS(on ? 36 : 14), sy + sh / 2, WS(11), on ? 0xFFFF : C_SOFT, al);
 }
 static void pmDraw(float y, const char *val) {   // [-] value [+] at the right of a row
-  rrect(WX(132), WY(y + 4), WS(32), WS(32), WS(10), 0xFFFF, 26); mask(MK_MINUS, WX(148) - 15, WY(y + 20) - 15, C_TX);
-  rrect(WX(196), WY(y + 4), WS(32), WS(32), WS(10), 0xFFFF, 26); mask(MK_PLUS, WX(212) - 15, WY(y + 20) - 15, C_TX);
-  wTextMidC(WB20, val, 180, y, 40, C_TX);
+  rrect(WX(100), WY(y + 5), WS(40), WS(40), WS(12), 0xFFFF, 26); mask(MK_MINUS, WX(120) - 18, WY(y + 25) - 18, C_TX);
+  rrect(WX(192), WY(y + 5), WS(40) - 2, WS(40), WS(12), 0xFFFF, 26); mask(MK_PLUS, WX(212) - 18, WY(y + 25) - 18, C_TX);
+  wTextMidC(WB24, val, 166, y, ROW_HC, C_TX);
 }
 static void drawWSettings() {
   listBottomCss = 278; blitShell(WS_SETTINGS);
   float sc = listScroll / 1.5f; char b[96]; BattInfo bt; pt_batt(bt);
   for (int i = 0; i < NSROW; i++) {
     float y = srY(i) - sc; const SRow &r = SROWS[i];
-    if (r.k == SR_HEAD) { if (y > 30 && y < 280) wTextMid(W18, r.t, WX(12), y, 22, C_DIM); continue; }
-    if (y > listBottomCss || y + 40 < L_TOP) continue;
+    if (r.k == SR_HEAD) { if (y > 30 && y < 280) wTextMid(W21, r.t, WX(12), y, 26, C_DIM); continue; }
+    if (y > listBottomCss || y + ROW_HC < L_TOP) continue;
     bool dis = r.k == SR_VIB; uint8_t al = dis ? 115 : 255;
-    rrect(WX(8), WY(y), WS(224), WS(40), WS(12), 0xFFFF, 20);
+    rrect(WX(8), WY(y), WS(224), WS(ROW_HC), WS(12), 0xFFFF, 20);
     const char *sub = 0; char sb[80] = "";
     switch (r.k) {
       case SR_VOL: snprintf(b, sizeof b, "%d%%", CFG.vol); pmDraw(y, CFG.vol ? b : "ปิด"); break;
       case SR_BRI: snprintf(b, sizeof b, "%d%%", CFG.bri); pmDraw(y, b); break;
       case SR_OFF: if (OFF_S[CFG.offIx]) { int s = OFF_S[CFG.offIx]; snprintf(b, sizeof b, s < 60 ? "%d วิ" : "%d นาที", s < 60 ? s : s / 60); } else strcpy(b, "ไม่ดับ"); pmDraw(y, b); break;
-      case SR_TAP: swDraw(182, y + 8, CFG.tap, RGB(143, 224, 168)); break;
+      case SR_TAP: swDraw(174, y + 11, CFG.tap, RGB(143, 224, 168)); break;
       case SR_OTA:
         if (NV.otaState == 3) { if (NV.otaPct) snprintf(sb, sizeof sb, "อัปเดต %d%% · ห้ามปิดเครื่อง", NV.otaPct); else strlcpy(sb, NV.otaMsg, sizeof sb); }
         else if (NV.otaState) strlcpy(sb, NV.otaMsg, sizeof sb); else strcpy(sb, "แตะเพื่อเช็คเวอร์ชันใหม่");
         sub = sb;
-        if (NV.otaState == 2) { rrect(WX(170), WY(y + 9), WS(56), WS(22), WS(11), APPC[AP_TODO]); wTextMidC(WB20, "อัปเดต", 198, y + 9, 22, C_DARK); }
-        else if (NV.otaState == 3) { rect(WX(16), WY(y + 36), WS(208), 4, RGB(58, 65, 128)); rect(WX(16), WY(y + 36), WS(208) * NV.otaPct / 100, 4, APPC[AP_TODO]); }
+        if (NV.otaState == 2) { rrect(WX(158), WY(y + 9), WS(68), WS(32), WS(12), APPC[AP_TODO]); wTextMidC(WB24, "อัปเดต", 192, y + 9, 32, C_DARK); }
+        else if (NV.otaState == 3) { rect(WX(16), WY(y + 45), WS(208), 5, RGB(58, 65, 128)); rect(WX(16), WY(y + 45), WS(208) * NV.otaPct / 100, 5, APPC[AP_TODO]); }
         break;
-      case SR_LOCK: sub = "หรือกดปุ่ม PWR · เปิดด้วยปุ่ม"; textR(W18, "ล็อก ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+      case SR_LOCK: sub = "หรือกดปุ่ม PWR"; linkR("ล็อก ›", y, APPC[AP_SCHED]); break;
       case SR_LEAD: { int lm = LEAD_M[CFG.calLead < 6 ? CFG.calLead : 2]; if (lm) snprintf(b, sizeof b, "%d นาที", lm); else strcpy(b, "ไม่เตือน"); pmDraw(y, b); break; }
-      case SR_CRING: swDraw(182, y + 8, CFG.calRing, RGB(143, 224, 168)); break;
+      case SR_CRING: swDraw(174, y + 11, CFG.calRing, RGB(143, 224, 168)); break;
       case SR_CAL:
-        if (!NV.calLinked) strcpy(sb, "ยังไม่เชื่อม · วางลิงก์ในเว็บ ตั้งค่า"); else if (NV.calErr[0]) snprintf(sb, sizeof sb, "อ่านไม่ได้: %s", NV.calErr); else snprintf(sb, sizeof sb, "%d นัดใน 15 วันข้างหน้า", NV.ncal);
+        if (!NV.calLinked) strcpy(sb, "ยังไม่เชื่อม · ใส่ลิงก์ในเว็บ"); else if (NV.calErr[0]) snprintf(sb, sizeof sb, "อ่านไม่ได้: %s", NV.calErr); else snprintf(sb, sizeof sb, "%d นัดใน 15 วันข้างหน้า", NV.ncal);
         sub = sb; break;
-      case SR_NWT: swDraw(182, y + 8, CFG.nWt, RGB(143, 224, 168)); break;
-      case SR_NREM: swDraw(182, y + 8, CFG.nRem, RGB(143, 224, 168)); break;
-      case SR_NTASK: swDraw(182, y + 8, CFG.nTask, RGB(143, 224, 168)); break;
-      case SR_VIB: swDraw(182, y + 8, false, 0, al); sub = "บอร์ดนี้ไม่มีมอเตอร์สั่น"; break;
+      case SR_NWT: swDraw(174, y + 11, CFG.nWt, RGB(143, 224, 168)); break;
+      case SR_NREM: swDraw(174, y + 11, CFG.nRem, RGB(143, 224, 168)); break;
+      case SR_NTASK: swDraw(174, y + 11, CFG.nTask, RGB(143, 224, 168)); break;
+      case SR_VIB: swDraw(174, y + 11, false, 0, al); sub = "บอร์ดนี้ไม่มีมอเตอร์"; break;
       case SR_WIFI:
         if (NV.wifi == 2) snprintf(sb, sizeof sb, "%s · %d dBm", NV.ssid, NV.dRssi); else if (NV.wifi == 1) snprintf(sb, sizeof sb, "กำลังต่อ %s", NV.ssid); else if (NV.wifi == 3) snprintf(sb, sizeof sb, "ต่อ %s ไม่ได้", NV.ssid); else strcpy(sb, "ยังไม่ได้ตั้ง");
-        sub = sb; textR(W18, "ตั้งค่า ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+        sub = sb; linkR("ตั้ง ›", y, APPC[AP_SCHED]); break;
       case SR_SYNC:
         if (NV.syncing) strcpy(sb, "กำลังซิงก์…"); else if (NV.syncAt) snprintf(sb, sizeof sb, "ล่าสุด %u นาทีก่อน", (unsigned)((pt_now() - NV.syncAt) / 60)); else strcpy(sb, NV.acct == 1 ? "ยังไม่เคยซิงก์" : "ต้องเข้าบัญชีก่อน");
-        sub = sb; textR(W18, "ซิงก์เลย ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+        sub = sb; linkR("ซิงก์ ›", y, APPC[AP_SCHED]); break;
       case SR_BATT: {
         if (!bt.ok) { sub = "อ่านค่าแบตไม่ได้"; break; }
         snprintf(sb, sizeof sb, "%.2f V%s", bt.mv / 1000.0f, bt.chg ? " · กำลังชาร์จ" : bt.usb ? " · เสียบสาย" : ""); sub = sb;
-        int bx = WX(170), byy = WY(y + 11), bw = WS(48), bh = WS(18), pc = bt.pct < 0 ? 0 : bt.pct > 100 ? 100 : bt.pct;
+        int bx = WX(168), byy = WY(y + 13), bw = WS(52), bh = WS(24), pc = bt.pct < 0 ? 0 : bt.pct > 100 ? 100 : bt.pct;
         rrect(bx, byy, bw, bh, 6, C_SOFT); rrect(bx + 3, byy + 3, bw - 6, bh - 6, 4, RGB(30, 34, 84)); rect(bx + bw, byy + bh / 2 - 5, 4, 10, C_SOFT);
         uint16_t c = pc <= 15 ? RGB(255, 93, 122) : bt.chg ? RGB(143, 224, 168) : RGB(255, 209, 102);
         if (pc) rrect(bx + 5, byy + 5, (bw - 10) * pc / 100, bh - 10, 3, c);
-        snprintf(b, sizeof b, "%d%%", pc); textR(WB20, b, bx - 8, WY(y + 20) - 15, C_TX); break; }
+        snprintf(b, sizeof b, "%d%%", pc); textR(WB28, b, bx - 8, WY(y + 25) - 21, C_TX); break; }
       case SR_ACCT:
-        if (NV.acct == 1) { snprintf(sb, sizeof sb, "%s · เชื่อมกับมือถือแล้ว", NV.user); textR(W18, acctConfirm ? "แตะอีกครั้ง" : "ออก ›", WX(224), WY(y + 20) - 14, acctConfirm ? RGB(255, 125, 99) : APPC[AP_TUNA]); }
-        else { strcpy(sb, NV.acct == 2 ? "PIN ไม่ถูก ลองใหม่" : "ยังไม่ได้เข้าบัญชี"); textR(W18, "เข้า ›", WX(224), WY(y + 20) - 14, APPC[AP_TUNA]); }
+        if (NV.acct == 1) { snprintf(sb, sizeof sb, "%s · เชื่อมแล้ว", NV.user); linkR(acctConfirm ? "แตะอีกที" : "ออก ›", y, acctConfirm ? RGB(255, 125, 99) : APPC[AP_TUNA]); }
+        else { strcpy(sb, NV.acct == 2 ? "PIN ไม่ถูก ลองใหม่" : "ยังไม่ได้เข้า"); linkR("เข้า ›", y, APPC[AP_TUNA]); }
         sub = sb; break;
-      case SR_VER: snprintf(sb, sizeof sb, "Pocket Tuna %s · %u fps · บูต %u", FW_VER, (unsigned)ptFps, (unsigned)NV.dBootN); sub = sb; break;
-      case SR_DIAG: sub = "Wi-Fi · เซิร์ฟเวอร์ · หน่วยความจำ"; textR(W18, "ดู ›", WX(224), WY(y + 20) - 14, APPC[AP_SCHED]); break;
+      case SR_VER: snprintf(sb, sizeof sb, "%s · %u fps · บูต %u", FW_VER, (unsigned)ptFps, (unsigned)NV.dBootN); sub = sb; break;
+      case SR_DIAG: sub = "Wi-Fi · เซิร์ฟเวอร์"; linkR("ดู ›", y, APPC[AP_SCHED]); break;
     }
-    if (sub) { wText(W21, r.t, 16, y + 3, 14, 1.3f, C_TX, al); char e[96]; ellip(W16, sub, WS(r.k == SR_BATT ? 130 : 150), e, sizeof e); wText(W16, e, 16, y + 22, 11, 1.3f, C_MU, al); }
-    else wTextMid(W21, r.t, WX(16), y, 40, C_TX, al);
+    if (sub) { wText(W27, r.t, 16, y + 3, 18, 1.25f, C_TX, al); char e[96]; ellip(W21, sub, WS(r.k == SR_BATT || r.k == SR_OTA ? 136 : r.k == SR_VIB ? 150 : 160), e, sizeof e); wText(W21, e, 16, y + 27, 14, 1.25f, C_MU, al); }
+    else wTextMid(W27, r.t, WX(16), y, ROW_HC, C_TX, al);
   }
   listClip(WS_SETTINGS); apClock();
   if (acctConfirm && pt_ms() - acctConfirmAt > 3000) acctConfirm = false;
@@ -678,8 +684,8 @@ static void tapWSettings(int x, int y) {
   float sc = listScroll / 1.5f;
   for (int i = 0; i < NSROW; i++) {
     const SRow &r = SROWS[i]; if (r.k == SR_HEAD) continue; float yy = srY(i) - sc;
-    if (y < WY(yy) || y >= WY(yy + 40) || y < WY(L_TOP)) continue;
-    bool minus = x >= WX(130) && x < WX(166), plus = x >= WX(194);
+    if (y < WY(yy) || y >= WY(yy + ROW_HC) || y < WY(L_TOP)) continue;
+    bool minus = x >= WX(96) && x < WX(144), plus = x >= WX(188);
     switch (r.k) {
       case SR_VOL: if (minus) CFG.vol = CFG.vol >= 10 ? CFG.vol - 10 : 0; else if (plus) CFG.vol = CFG.vol + 10 > 100 ? 100 : CFG.vol + 10; else return; cfgSave(); pt_beep(880, 60); return;
       case SR_BRI: if (minus) CFG.bri = CFG.bri > 20 ? CFG.bri - 10 : 10; else if (plus) CFG.bri = CFG.bri + 10 > 100 ? 100 : CFG.bri + 10; else return; cfgSave(); return;
@@ -732,9 +738,9 @@ static void wTap(int x, int y) {
   }
 }
 static float wMax() {
-  if (scr == SC_TODO) { listBottomCss = 230; return wListMax(todoContent()); }
-  if (scr == SC_SCHED) { float h = (schedCount() * L_PITCH - (230 - 86)) * 1.5f; return h > 0 ? h : 0; }
-  if (scr == SC_ALARM) { listBottomCss = 230; return wListMax(NV.nal * 55.9f); }
+  if (scr == SC_TODO) { listBottomCss = 221; return wListMax(todoContent()); }
+  if (scr == SC_SCHED) { float h = (schedCount() * L_PITCH - (221 - 102)) * 1.5f; return h > 0 ? h : 0; }
+  if (scr == SC_ALARM) { listBottomCss = 221; return wListMax(NV.nal * 71.4f); }
   if (scr == SC_SETTINGS) { listBottomCss = 278; return wListMax(srY(NSROW) - L_TOP + 4); }
   if (scr == SC_WIFI) { listBottomCss = 278; return wListMax((NV.nap + 1) * L_PITCH + 8); }
   return 0;

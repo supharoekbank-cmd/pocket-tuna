@@ -32,7 +32,7 @@ ICO = {
     'trash': '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
     'check': '<path d="m5 12 5 5 9-10"/>',
 }
-SIZES = {'mic': 30, 'plus': 30, 'minus': 30, 'trash': 26, 'check': 26}
+SIZES = {'mic': 30, 'plus': 36, 'minus': 36, 'trash': 30, 'check': 30}
 h += 'struct Mask{uint8_t w,h;const uint8_t*a;};\n'
 for k, p in ICO.items():
     sz = SIZES[k]
@@ -49,15 +49,15 @@ for k, ch in EMO.items():
     im = Image.new('RGBA', (140, 140), (0, 0, 0, 0))
     from PIL import ImageDraw
     ImageDraw.Draw(im).text((4, 4), ch, font=ef, embedded_color=True)
-    im = im.crop(im.getbbox()).resize((17, 17), Image.LANCZOS)
+    im = im.crop(im.getbbox()).resize((20, 20), Image.LANCZOS)
     h += carr('SE_%s_P' % k.upper(), [c565(*p[:3]) for p in im.getdata()])
     h += carr('SE_%s_A' % k.upper(), [p[3] for p in im.getdata()], 'uint8_t', '%d', 40)
-    h += 'const SIcon SE_%s={17,17,SE_%s_P,SE_%s_A};\n' % (k.upper(), k.upper(), k.upper())
+    h += 'const SIcon SE_%s={20,20,SE_%s_P,SE_%s_A};\n' % (k.upper(), k.upper(), k.upper())
 
-svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="17" height="17"><path d="m5 12.5 4.5 4.5L19 6" fill="none" stroke="#8f98d6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20"><path d="m5 12.5 4.5 4.5L19 6" fill="none" stroke="#8f98d6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 im = Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg.encode()))).convert('RGBA')
 h += carr('SE_TICK_P', [c565(*p[:3]) for p in im.getdata()]) + carr('SE_TICK_A', [p[3] for p in im.getdata()], 'uint8_t', '%d', 40)
-h += 'const SIcon SE_TICK={17,17,SE_TICK_P,SE_TICK_A};\n'
+h += 'const SIcon SE_TICK={20,20,SE_TICK_P,SE_TICK_A};\n'
 # ---- fonts
 TH = E + 'fonts/NotoSansThai.ttf'
 LA = E + 'fonts/NotoSans.ttf'
@@ -98,8 +98,8 @@ def font(name, size, bold, chars, track=0.0):
 
 DIG = list('0123456789:.- ')
 FONTS = [('W15', 15, 0, ALL), ('W16', 16, 0, ALL), ('W18', 18, 0, ALL), ('W20', 20, 0, ALL), ('W21', 21, 0, ALL),
-         ('W22R', 22, 0, ALL), ('W25', 25, 0, ALL), ('WB18', 18, 1, ALL), ('WB20', 20, 1, ALL), ('WB21', 21, 1, ALL), ('WB22', 22, 1, ALL), ('WB25', 25, 1, ALL),
-         ('WD24', 24, 1, DIG), ('WD39', 39, 1, DIG), ('WD51', 51, 1, DIG), ('WD66', 66, 1, DIG), ('WD60', 60, 1, DIG), ('WD69', 69, 1, DIG), ('WD75', 75, 1, DIG)]
+         ('W22R', 22, 0, ALL), ('W24', 24, 0, ALL), ('W25', 25, 0, ALL), ('W27', 27, 0, ALL), ('W30', 30, 0, ALL), ('WB24', 24, 1, ALL), ('WB28', 28, 1, ALL), ('WB30', 30, 1, ALL), ('WB18', 18, 1, ALL), ('WB20', 20, 1, ALL), ('WB21', 21, 1, ALL), ('WB22', 22, 1, ALL), ('WB25', 25, 1, ALL),
+         ('WD24', 24, 1, DIG), ('WD39', 39, 1, DIG), ('WD30', 30, 1, DIG), ('WD48', 48, 1, DIG), ('WD51', 51, 1, DIG), ('WD54', 54, 1, DIG), ('WD84', 84, 1, DIG), ('WD66', 66, 1, DIG), ('WD60', 60, 1, DIG), ('WD69', 69, 1, DIG), ('WD75', 75, 1, DIG)]
 for nm, sz, b, ch in FONTS:
     h += font(nm, sz, b, ch, 0.02 if nm.startswith('WD') or nm == 'WB20' else 0.0)
 open(OUT, 'w').write(h)
