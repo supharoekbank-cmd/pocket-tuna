@@ -14,10 +14,19 @@
 #include "XPowersLib.h"
 #include "pt_core.h"
 #include "esp_ota_ops.h"
+#include "esp_heap_caps.h"
 #include "miniz.h"   // ESP32-S3 ROM inflate (tinfl)
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // UI task: room for drawing + inflate
+// the inflate state is ~11 KB: keep it on the heap, never on a task stack
 bool pt_inflate(void *dst, uint32_t dstLen, const void *src, uint32_t srcLen) {
-  size_t n = tinfl_decompress_mem_to_mem(dst, dstLen, src, srcLen, TINFL_FLAG_PARSE_ZLIB_HEADER);
-  return n == dstLen;
+  static tinfl_decompressor *d = nullptr;
+  if (!d) d = (tinfl_decompressor *)heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
+  if (!d) return false;
+  tinfl_init(d);
+  size_t in = srcLen, out = dstLen;
+  tinfl_status st = tinfl_decompress(d, (const mz_uint8 *)src, &in, (mz_uint8 *)dst, (mz_uint8 *)dst, &out,
+                                     TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  return st == TINFL_STATUS_DONE && out == dstLen;
 }
 void *pt_bigAlloc(uint32_t n) { return ps_malloc(n); }
 // new firmware stays "on trial" until it has run 30 s; a crash before that makes the bootloader go back
