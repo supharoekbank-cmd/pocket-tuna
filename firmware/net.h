@@ -415,12 +415,15 @@ static void sendRec(const char *to) {
 }
 
 static char bootPrev[40]; static int bootReason = 0; static bool diagSent = false;
+static String ascii(const char *s, int max) {   // breadcrumbs may hold leftovers from a crash: keep printable ASCII only
+  String o; for (int i = 0; s[i] && i < max; i++) { char c = s[i]; o += (c >= 32 && c < 127) ? c : '?'; } return o;
+}
 static void sendDiag() {
   diagSent = true;
-  JsonDocument d; d["u"] = aUser; d["v"] = FW_VER; d["rr"] = bootReason; d["prev"] = bootPrev; d["ui"] = bcUi; d["boot"] = bcBoots;
+  JsonDocument d; d["u"] = aUser; d["v"] = FW_VER; d["rr"] = bootReason; d["prev"] = ascii(bootPrev, 39); d["ui"] = ascii(bcUi, 39); d["boot"] = bcBoots;
   d["heap"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); d["hmin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
   d["ps"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM); d["stk"] = uxTaskGetStackHighWaterMark(nullptr); d["rssi"] = WiFi.RSSI();
-  d["tok"] = aTok.length() > 0; d["sync"] = NVs.dSync;
+  d["tok"] = aTok.length() > 0; d["sync"] = ascii(NVs.dSync, 39); d["wifi"] = WiFi.SSID();
   String b = "{\"p\":"; serializeJson(d, b); b += "}"; String o; rpc("tama_diag_log", b, o);
 }
 // ---- update over Wi-Fi (firmware published next to the installer, flash/ota.json)
