@@ -22,8 +22,12 @@ const G={};
 // --- shells (data empty except where layout needs it)
 await p.evaluate(u=>window.__appsAdopt(u),sample);
 await open(-1);G.home=await rects(['#hm-time','#hm-date','#hm-sub','.happ i','.happ span']);
-await p.evaluate(g=>{const b=document.createElement('div');b.id='hm-gear';b.style.cssText='position:absolute;top:6px;right:6px;width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;z-index:5';b.innerHTML=g;document.getElementById('home').appendChild(b)},'<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#aeb7f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>');
-await css('#hm-time,#hm-date,#hm-sub{visibility:hidden}');await shot('home','home');
+await p.evaluate(()=>{const g=document.getElementById('hm-grid');const b=document.createElement('button');b.className='happ';b.style.setProperty('--c','#aeb7f5');
+ b.innerHTML='<i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></i><span>ตั้งค่า</span>';g.appendChild(b)});
+await css('.hm-grid{grid-template-columns:repeat(5,1fr)!important;gap:18px 1px!important;margin-top:16px!important}.happ i{width:42px!important;height:42px!important;border-radius:13px!important}.happ svg{width:23px!important;height:23px!important}.happ{font-size:11.5px!important}');
+G.home9=await rects(['#hm-time','#hm-date','#hm-sub','.happ','.happ i','.happ span','#hm-grid']);
+await p.screenshot({path:'home9_full.png',clip:await p.evaluate(()=>{const b=document.getElementById('screen').getBoundingClientRect();return {x:b.x,y:b.y,width:240,height:284}})});
+await css('.hm-grid{grid-template-columns:repeat(5,1fr)!important;gap:18px 1px!important;margin-top:16px!important}.happ i{width:42px!important;height:42px!important;border-radius:13px!important}.happ svg{width:23px!important;height:23px!important}.happ{font-size:11.5px!important}#hm-time,#hm-date,#hm-sub{visibility:hidden}');await shot('home','home');
 const AP={chat:1,todo:2,sched:3,water:4,alarm:5,timer:6,walkie:7};
 await css('#ap-clk{visibility:hidden}');
 await open(AP.todo);G.todo=await rects(['.arow2','.ack','.atx','.atag','.achip','.amic','.ab ar .ib','.abar .ib','#ap-clk','#ap-t']);

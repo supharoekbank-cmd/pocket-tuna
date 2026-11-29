@@ -71,6 +71,7 @@ static char nextAlarm(char *o) {   // web nextAlarm(): soonest enabled alarm tim
   for (int i = 0; i < NV.nal; i++) { if (!NV.al[i].on) continue; int m = atoi(NV.al[i].tm) * 60 + atoi(NV.al[i].tm + 3), d = (m - cur + 1440) % 1440; if (best < 0 || d < best) { best = d; strcpy(o, NV.al[i].tm); } }
   return o[0];
 }
+static const float HX[5] = {12.2f, 55.6f, 99.0f, 142.4f, 185.8f}, HY[2] = {111, 188.9f};   // .happ i (5 columns, 42px)
 static void drawWHome() {
   blitShell(WS_HOME);
   uint32_t ls = localSec(); char b[64];
@@ -97,19 +98,17 @@ static void drawWHome() {
     bx += text(W16, bits[i].t, bx, by, C_DIM);
   }
   if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
-    float cx = 177.5f + 50 + 2.75f - 8 - 6, cy = 184.9f - 2 + 6;   // right:8px of the .happ column, top:-2px
+    float cx = HX[2] + 42 + 0.1f - 8 - 6, cy = HY[1] - 2 + 6;   // walkie tile (index 7): right:8px of the column, top:-2px
     disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122));
   }
 }
 static void tapWHome(int x, int y) {
-  if (inR(x, y, 204, 0, 36, 38)) { pt_beep(880, 30); listScroll = 0; go(SC_SETTINGS); return; }
-  static const float TX[4] = {12.5f, 67.5f, 122.5f, 177.5f}, TY[2] = {101, 184.9f};
-  for (int i = 0; i < 8; i++) if (inR(x, y, TX[i % 4] - 2, TY[i / 4], 54, 70)) {
+  for (int i = 0; i < 9; i++) if (inR(x, y, HX[i % 5] - 1, HY[i / 5] - 4, 44, 64)) {
     pt_beep(880, 30);
-    static const int to[8] = {SC_PET, SC_CHAT, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_WALKIE};
+    static const int to[9] = {SC_PET, SC_CHAT, SC_TODO, SC_SCHED, SC_WATER, SC_ALARM, SC_TIMER, SC_WALKIE, SC_SETTINGS};
     if (to[i] == SC_TODO || to[i] == SC_SCHED || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
     if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
-    go(to[i]); return;
+    listScroll = 0; go(to[i]); return;
   }
 }
 
