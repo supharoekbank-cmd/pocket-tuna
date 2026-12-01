@@ -907,7 +907,9 @@ button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;paddin
     CL.busy=true;CL.dirty=false;CL.last=Date.now();
     rpc('tama_save',{p_user:ACC.user,p_token:ACC.token,p_save:S,p_summary:(S.name?petSummary():null)},keep).then(function(r){
       CL.busy=false;
-      if(r&&r.ok){CL.ok=Date.now();CL.err=''}else if(r&&r.err==='auth'){logout(true);return}else CL.err='บันทึกขึ้นคลาวด์ไม่สำเร็จ';
+      if(r&&r.ok){CL.ok=Date.now();CL.err=''}else if(r&&r.err==='auth'){logout(true);return}
+      else if(r&&r.err==='other_pet'&&r.save){var cp=fixPet(r.save);if(cp){adopt(cp);toast('โหลด '+(cp.name||'สัตว์')+' จากบัญชีแล้ว')}CL.err='';return}
+      else CL.err='บันทึกขึ้นคลาวด์ไม่สำเร็จ';
       if(CL.dirty)cloudSave()},function(){CL.busy=false;CL.err='ออฟไลน์ จะลองบันทึกใหม่'});
   }
   /* ----- ซิงก์ข้อมูลแอป (todo ตาราง น้ำ ปลุก) ----- */
