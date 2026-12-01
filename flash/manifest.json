@@ -1,7 +1,7 @@
 {
   "name": "Pocket Tuna",
   "version": "6.5.0",
-  "new_install_prompt_erase": false,
+  "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
