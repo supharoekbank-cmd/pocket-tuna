@@ -1,15 +1,15 @@
 {
   "name": "Pocket Tuna",
-  "version": "6.7.1",
+  "version": "6.8.0",
   "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        { "path": "pt671-bootloader.bin", "offset": 0 },
-        { "path": "pt671-partitions.bin", "offset": 32768 },
-        { "path": "pt671-boot_app0.bin", "offset": 57344 },
-        { "path": "pt671-app.bin", "offset": 65536 }
+        { "path": "pt680-bootloader.bin", "offset": 0 },
+        { "path": "pt680-partitions.bin", "offset": 32768 },
+        { "path": "pt680-boot_app0.bin", "offset": 57344 },
+        { "path": "pt680-app.bin", "offset": 65536 }
       ]
     }
   ]
