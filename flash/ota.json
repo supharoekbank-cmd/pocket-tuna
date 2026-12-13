@@ -1,5 +1,5 @@
 {
-  "version": "6.11.1",
-  "bin": "pt6111-app.bin",
-  "size": 5402400
+  "version": "6.12.0",
+  "bin": "pt6120-app.bin",
+  "size": 5404976
 }
