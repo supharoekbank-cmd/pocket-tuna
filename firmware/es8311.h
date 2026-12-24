@@ -221,6 +221,7 @@ es8311_handle_t es8311_create(const unsigned int port, const uint16_t dev_addr);
  * @param dev ES8311 handle
  */
 void es8311_delete(es8311_handle_t dev);
+esp_err_t es8311_suspend(es8311_handle_t dev);
 
 #ifdef __cplusplus
 }

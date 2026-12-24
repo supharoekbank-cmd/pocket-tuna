@@ -16,6 +16,9 @@
 #include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
 #include "miniz.h"   // ESP32-S3 ROM inflate (tinfl)
+#include "esp_sleep.h"
+#include "driver/gpio.h"
+#include "esp_wifi.h"
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);   // UI task: room for drawing + inflate
 // the inflate state is ~11 KB: keep it on the heap, never on a task stack
 bool pt_inflate(void *dst, uint32_t dstLen, const void *src, uint32_t srcLen) {
@@ -92,10 +95,19 @@ void pt_rec(bool on) { if (!recBuf) return; if (on) { recLen = 0; recLv = 0; } r
 int pt_recLevel() { return recLv; }
 uint32_t pt_recMs() { return recLen / 16; }
 void audioPlay(int16_t *pcm, uint32_t n) { if (playBuf) return; playLen = n; playBuf = pcm; }   // takes ownership (freed after playing)
+volatile bool audioKeep = false;   // UI is on a hold-to-talk screen: keep the mic warm so the first syllable isn't lost
+static bool audioUp();     // codec + I2S on (after a sleep)
+static void audioDown();   // codec powered down, I2S stopped
 static void audioTask(void *) {
   static int16_t buf[2 * 256];
   Tone t;
+  bool up = true; uint32_t used = millis();
   for (;;) {
+    // sleep the codec and I2S after 4 s of silence; wake them when there is something to play or record
+    bool want = recOn || audioKeep || playBuf || (toneQ && uxQueueMessagesWaiting(toneQ));
+    if (want) { used = millis(); if (!up) up = audioUp(); if (!up) { recOn = false; if (playBuf) { free(playBuf); playBuf = nullptr; } xQueueReset(toneQ); vTaskDelay(pdMS_TO_TICKS(200)); continue; } }
+    else if (up && millis() - used > 4000) { audioDown(); up = false; }
+    if (!up) { vTaskDelay(pdMS_TO_TICKS(30)); continue; }
     if (recOn) {
       size_t got = i2s.readBytes((char *)buf, sizeof(buf));
       int frames = got / 4, peak = 0;
@@ -113,7 +125,7 @@ static void audioTask(void *) {
       continue;
     }
     static uint32_t lastSnd = 0;
-    if (xQueueReceive(toneQ, &t, pdMS_TO_TICKS(20)) != pdTRUE) { if (lastSnd && millis() - lastSnd > 400) { digitalWrite(PA, LOW); lastSnd = 0; } continue; }
+    if (xQueueReceive(toneQ, &t, pdMS_TO_TICKS(30)) != pdTRUE) { if (lastSnd && millis() - lastSnd > 400) { digitalWrite(PA, LOW); lastSnd = 0; } continue; }
     lastSnd = millis();
     digitalWrite(PA, HIGH);
     int total = 16000 * t.ms / 1000, n = 0; float ph = 0, inc = 2 * 3.14159f * t.f / 16000.0f;
@@ -131,18 +143,30 @@ static void audioTask(void *) {
   }
 }
 static es8311_handle_t es = nullptr;
-static void audioInit() {
-  pinMode(PA, OUTPUT); digitalWrite(PA, LOW);   // speaker amp only on while sound plays
+static volatile bool codecOn = false;
+static bool audioUp() {
   i2s.setPins(BCLKPIN, WSPIN, DIPIN, DOPIN, MCLKPIN);
-  if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return;
-  es = es8311_create(0, ES8311_ADDRRES_0);
-  if (!es) return;
+  if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return false;
+  if (!es) es = es8311_create(0, ES8311_ADDRRES_0);
+  if (!es) return false;
   es8311_clock_config_t clk = {false, false, true, 16000 * 256, 16000};
-  if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return;
+  if (es8311_init(es, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK) return false;
   es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
   es8311_voice_volume_set(es, CFG.vol, NULL);
   es8311_microphone_config(es, false);
   es8311_microphone_gain_set(es, ES8311_MIC_GAIN_24DB);
+  codecOn = true;
+  return true;
+}
+static void audioDown() {
+  digitalWrite(PA, LOW);
+  codecOn = false;
+  if (es) es8311_suspend(es);
+  i2s.end();
+}
+static void audioInit() {
+  pinMode(PA, OUTPUT); digitalWrite(PA, LOW);   // speaker amp only on while sound plays
+  if (!audioUp()) return;
   recBuf = (int16_t *)ps_malloc(REC_MAX * 2);
   toneQ = xQueueCreate(32, sizeof(Tone));
   xTaskCreatePinnedToCore(audioTask, "audio", 6144, nullptr, 2, nullptr, 1);
@@ -175,7 +199,7 @@ static void setRtcLocal(uint32_t t) {
 int bright = BRIGHT; bool screenOn = true; uint32_t lastTouch = 0; bool wasDown = false;
 static void setBright(int b) { bright = b; gfx->setBrightness(b); }
 void pt_applyCfg() {
-  if (es) es8311_voice_volume_set(es, CFG.vol, NULL);
+  if (es && codecOn) es8311_voice_volume_set(es, CFG.vol, NULL);
   BRIGHT = 255 * CFG.bri / 100; if (BRIGHT < 20) BRIGHT = 20;
   uint32_t off = OFF_S[CFG.offIx] * 1000UL; OFF_MS = off ? off : 0xFFFFFFFFu; DIM_MS = off ? (off > 20000 ? off - 15000 : off * 2 / 3) : 0xFFFFFFFFu;
   if (gfx && screenOn && bright) setBright(BRIGHT);
@@ -185,6 +209,7 @@ void pt_batt(BattInfo &b) {
   if (pmuOK && (!at || millis() - at > 4000)) { at = millis(); c.ok = pmu.isBatteryConnect(); c.pct = pmu.getBatteryPercent(); c.mv = pmu.getBattVoltage(); c.chg = pmu.isCharging(); c.usb = pmu.isVbusIn(); }
   b = c;
 }
+static volatile bool tpIrq = true;   // set when a light sleep was ended by the touch chip
 static bool readTouch(int &x, int &y) {
   if (!touchOK) return false;
   int n = TP->IIC_Read_Device_Value(TP->Arduino_IIC_Touch::Value_Information::TOUCH_FINGER_NUMBER);
@@ -214,8 +239,15 @@ static void flushChanged() {
   if (millis() - fpsT >= 1000) { ptFps = fpsN; fpsN = 0; fpsT = millis(); }
 }
 // panel to sleep mode while the screen is off (brightness 0 alone keeps the panel driver running)
-static void screenSleep() { screenOn = false; ptScreenOn = false; setBright(0); gfx->displayOff(); pt_save(&P, sizeof(P)); }
-static void screenWake() { if (!screenOn) { gfx->displayOn(); fullNext = true; } screenOn = true; ptScreenOn = true; setBright(BRIGHT); }
+static void setCpu(int mhz) { static int cur = 0; if (cur != mhz) { cur = mhz; setCpuFrequencyMhz(mhz); } }
+static void screenSleep() {
+  screenOn = false; ptScreenOn = false; setBright(0); gfx->displayOff(); pt_save(&P, sizeof(P));
+  esp_wifi_set_ps(WIFI_PS_MAX_MODEM); setCpu(80);   // screen off: slowest CPU that Wi-Fi allows, deepest modem sleep
+}
+static void screenWake() {
+  if (!screenOn) { setCpu(160); esp_wifi_set_ps(WIFI_PS_MIN_MODEM); gfx->displayOn(); fullNext = true; ptWoke = true; }
+  screenOn = true; ptScreenOn = true; setBright(BRIGHT);
+}
 void setup() {
   setCpuFrequencyMhz(160);   // plenty for this UI, ~20% less power than 240
   Serial.begin(115200);
@@ -226,9 +258,14 @@ void setup() {
     delay(20);
     expander.digitalWrite(0, HIGH); expander.digitalWrite(1, HIGH); expander.digitalWrite(2, HIGH);
   }
-  pinMode(0, INPUT_PULLUP);
+  pinMode(0, INPUT_PULLUP); pinMode(TP_INT, INPUT_PULLUP);
   for (int i = 0; i < 5 && !touchOK; i++) { touchOK = TP->begin(); if (!touchOK) delay(300); }
   pmuOK = pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, IIC_SDA, IIC_SCL);
+  if (pmuOK) snprintf(railInfo, sizeof railInfo, "DC1%c%d DC2%c DC3%c DC4%c DC5%c A1%c%d A2%c%d A3%c%d A4%c%d B1%c%d B2%c%d C%c D1%c D2%c",
+      pmu.isEnableDC1() ? '+' : '-', pmu.getDC1Voltage(), pmu.isEnableDC2() ? '+' : '-', pmu.isEnableDC3() ? '+' : '-', pmu.isEnableDC4() ? '+' : '-', pmu.isEnableDC5() ? '+' : '-',
+      pmu.isEnableALDO1() ? '+' : '-', pmu.getALDO1Voltage(), pmu.isEnableALDO2() ? '+' : '-', pmu.getALDO2Voltage(), pmu.isEnableALDO3() ? '+' : '-', pmu.getALDO3Voltage(),
+      pmu.isEnableALDO4() ? '+' : '-', pmu.getALDO4Voltage(), pmu.isEnableBLDO1() ? '+' : '-', pmu.getBLDO1Voltage(), pmu.isEnableBLDO2() ? '+' : '-', pmu.getBLDO2Voltage(),
+      pmu.isEnableCPUSLDO() ? '+' : '-', pmu.isEnableDLDO1() ? '+' : '-', pmu.isEnableDLDO2() ? '+' : '-');
   if (pmuOK) { pmu.disableIRQ(XPOWERS_AXP2101_ALL_IRQ); pmu.clearIrqStatus(); pmu.enableIRQ(XPOWERS_AXP2101_PKEY_SHORT_IRQ); pmu.enableBattDetection(); pmu.enableVbusVoltageMeasure(); pmu.enableBattVoltageMeasure(); pmu.enableSystemVoltageMeasure(); }
   rtcOK = rtc.begin(Wire, IIC_SDA, IIC_SCL);
   if (rtcOK) {
@@ -262,7 +299,7 @@ void setup() {
 static bool locked = false;   // locked with the PWR button: touch does not wake, a button does
 void pt_lockNow() { locked = true; screenSleep(); }
 static void pollPwrKey() {
-  static uint32_t at = 0; if (!pmuOK || millis() - at < 120) return; at = millis();
+  static uint32_t at = 0; if (!pmuOK || millis() - at < (screenOn ? 120u : 200u)) return; at = millis();
   pmu.getIrqStatus();
   bool shortP = pmu.isPekeyShortPressIrq(); pmu.clearIrqStatus();
   if (!shortP) return;
@@ -282,7 +319,9 @@ void loop() {
   petCloudTick();
   if (ntpLocal) { uint32_t t = ntpLocal; ntpLocal = 0; rtcBase = t; rtcBaseMs = millis(); if (rtcOK) setRtcLocal(t); }
   int x = 0, y = 0;
-  bool down = readTouch(x, y);
+  // screen off: skip the I2C read unless the touch chip pulls its INT line (or a touch is still tracked); 1 s fallback
+  bool down = false; static uint32_t lastRd = 0;
+  if (screenOn || tpIrq || wasDown || digitalRead(TP_INT) == LOW || t0 - lastRd > 1000) { tpIrq = false; lastRd = t0; down = readTouch(x, y); }
   bool boot = digitalRead(0) == LOW;
   if (down && locked && !screenOn) { delay(120); return; }   // locked: ignore touch
   if (down) {
@@ -306,21 +345,42 @@ void loop() {
     if (idle > OFF_MS) screenSleep();
     else if (idle > DIM_MS && bright == BRIGHT) setBright(40);
   }
+  ptDimmed = screenOn && bright != BRIGHT;
   if (!screenOn) {   // keep the pet alive while the screen is off
     static uint32_t lastDecay = 0;
     if (t0 - lastDecay > 30000) { lastDecay = t0; decay(); }
     ptBackground();
     if (wantWake) { wantWake = false; locked = false; screenWake(); lastTouch = millis(); return; }
-    delay(120);
+    battTick();
+    // Wi-Fi napping, sound idle, no USB: light-sleep the whole chip for 1 s (touch INT or BOOT ends it early)
+    BattInfo bi; pt_batt(bi);
+    if (netNapping && !codecOn && !recOn && !playBuf && !(bi.ok && bi.usb) && !down && digitalRead(TP_INT) == HIGH && digitalRead(0) == HIGH) {
+      gpio_wakeup_enable((gpio_num_t)TP_INT, GPIO_INTR_LOW_LEVEL); gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
+      esp_sleep_enable_gpio_wakeup(); esp_sleep_enable_timer_wakeup(1000000ULL);
+      uint32_t s0 = millis();
+      esp_light_sleep_start();
+      slpMs += millis() - s0;
+      if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) tpIrq = true;
+      gpio_wakeup_disable((gpio_num_t)TP_INT); gpio_wakeup_disable(GPIO_NUM_0);
+      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+      return;
+    }
+    delay(200);
     return;
   }
   if (wantWake) { wantWake = false; if (bright != BRIGHT) setBright(BRIGHT); lastTouch = millis(); }
   if (ringing) lastTouch = millis();
   snprintf(bcUi, sizeof bcUi, "ui scr%d", (int)scr);
+  battTick();
+  uint32_t f0 = millis();
   ptFrame();
   flushChanged();
+  frN++; frMsSum += millis() - f0;
   // frame pacing: 60 fps while touching/scrolling, ~30 fps while something animates, 4 fps on still screens
   uint32_t target = (down || millis() - lastTouch < 1500) ? 16 : ptFrameMs();
-  uint32_t el = millis() - t0;
-  if (el < target) delay(target - el);
+  // wait for the next frame, but react to a new touch within ~8 ms
+  while (millis() - t0 < target) {
+    uint32_t left = target - (millis() - t0); delay(left > 8 ? 8 : left);
+    if (!down && touchOK && digitalRead(TP_INT) == LOW) break;
+  }
 }

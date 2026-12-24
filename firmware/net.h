@@ -54,6 +54,7 @@ static void netPull() {
   xSemaphoreGive(nvMux);
 }
 static void knownRemember(const String &ss, const String &pw);
+template <typename T> static String jsonOf(const T &v) { String o; serializeJson(v, o); return o; }   // serializeJson(v, str) replaces str, never appends
 static void setMsg(const char *m) { xSemaphoreTake(nvMux, portMAX_DELAY); strncpy(NVs.portalMsg, m, sizeof(NVs.portalMsg) - 1); NVs.ver++; xSemaphoreGive(nvMux); }
 
 static void localDate(char *o, int addDays = 0) {
@@ -66,8 +67,9 @@ static void diagStat() {
   NVs.dStackMin = uxTaskGetStackHighWaterMark(nullptr);
   if (WiFi.status() == WL_CONNECTED) { NVs.dRssi = WiFi.RSSI(); strlcpy(NVs.dIp, WiFi.localIP().toString().c_str(), sizeof NVs.dIp); } else NVs.dIp[0] = 0;
 }
+static volatile uint16_t rpcCount;
 static int rpc(const char *fn, const String &body, String &out) {
-  char cb[40]; snprintf(cb, sizeof cb, "rpc %s", fn); crumb(cb);
+  rpcCount++; char cb[40]; snprintf(cb, sizeof cb, "rpc %s", fn); crumb(cb);
   int code = -1;
   {
     NetworkClientSecure cli; cli.setInsecure(); cli.setHandshakeTimeout(15);
@@ -87,9 +89,46 @@ static int rpc(const char *fn, const String &body, String &out) {
   xSemaphoreGive(nvMux);
   return code;
 }
+
+// ---- battery log: one record per 10 min, sent in batches (tama_diag k:"bat")
+// [t, pct0, pct1, mv0, mv1, screenOnS, dimS, chargingS, usbS, wifiS, brightness%, requests, frames, avgFrameMs, lightSleepS]
+struct BattRec { uint32_t t; uint8_t p0, p1; uint16_t mv0, mv1, onS, dimS, chgS, usbS, wS; uint8_t bri; uint16_t nReq, frames, frameMs, slpS; };
+static BattRec bRing[36]; static int bN = 0; static BattRec bCur; static uint32_t bStart = 0, bLastSend = 0, bLastSec = 0;
+static volatile uint32_t slpMs = 0;          // time spent in light sleep (UI loop)
+static volatile bool netNapping = false;     // Wi-Fi radio is off (screen-off nap)
+static char railInfo[96] = "";               // PMU rails at boot, for the diag record
+static void battTick() {   // UI loop, cheap: once a second
+  uint32_t now = millis(); if (bLastSec && now - bLastSec < 1000) return;
+  uint32_t secs = bLastSec ? (now - bLastSec) / 1000 : 0; bLastSec = now - (bLastSec ? (now - bLastSec) % 1000 : 0);
+  BattInfo b; pt_batt(b); if (!b.ok) return;
+  if (!bStart) { memset(&bCur, 0, sizeof bCur); bCur.t = time(nullptr); bCur.p0 = b.pct; bCur.mv0 = b.mv; bStart = now; rpcCount = 0; frN = 0; frMsSum = 0; return; }
+  if (ptScreenOn) bCur.onS += secs; if (ptDimmed) bCur.dimS += secs; if (b.chg) bCur.chgS += secs; if (b.usb) bCur.usbS += secs; if (WiFi.status() == WL_CONNECTED && !netNapping) bCur.wS += secs;
+  bCur.slpS += slpMs / 1000; slpMs %= 1000;
+  if (now - bStart >= 600000UL) {
+    bCur.p1 = b.pct; bCur.mv1 = b.mv; bCur.bri = CFG.bri; bCur.nReq = rpcCount; bCur.frames = frN; bCur.frameMs = frN ? frMsSum / frN : 0;
+    xSemaphoreTake(nvMux, portMAX_DELAY);
+    if (bN >= 36) { memmove(bRing, bRing + 1, sizeof(BattRec) * 35); bN = 35; }
+    bRing[bN++] = bCur;
+    xSemaphoreGive(nvMux);
+    memset(&bCur, 0, sizeof bCur); bCur.t = time(nullptr); bCur.p0 = b.pct; bCur.mv0 = b.mv; bStart = now; rpcCount = 0; frN = 0; frMsSum = 0;
+  }
+}
+static void battSend() {   // net task: every 30 min (or when the buffer is getting full)
+  if (!aUser.length() || (bN < 3 && !(bN && millis() - bLastSend > 3600000UL))) return;
+  if (bN < 30 && bLastSend && millis() - bLastSend < 1800000UL) return;
+  BattRec tmp[36]; int n;
+  xSemaphoreTake(nvMux, portMAX_DELAY); n = bN; memcpy(tmp, bRing, sizeof(BattRec) * n); xSemaphoreGive(nvMux);
+  JsonDocument d; d["k"] = "bat"; d["u"] = aUser; d["v"] = FW_VER;
+  JsonArray r = d["r"].to<JsonArray>();
+  for (int i = 0; i < n; i++) { BattRec &q = tmp[i]; JsonArray x = r.add<JsonArray>();
+    x.add(q.t); x.add(q.p0); x.add(q.p1); x.add(q.mv0); x.add(q.mv1); x.add(q.onS); x.add(q.dimS); x.add(q.chgS); x.add(q.usbS); x.add(q.wS); x.add(q.bri); x.add(q.nReq); x.add(q.frames); x.add(q.frameMs); x.add(q.slpS); }
+  String b = "{\"p\":" + jsonOf(d) + "}", o;
+  bLastSend = millis();
+  if (rpc("tama_diag_log", b, o) == 200) { xSemaphoreTake(nvMux, portMAX_DELAY); memmove(bRing, bRing + n, sizeof(BattRec) * (bN - n)); bN -= n; xSemaphoreGive(nvMux); }
+}
+
 static void setSync(const char *m) { xSemaphoreTake(nvMux, portMAX_DELAY); strlcpy(NVs.dSync, m, sizeof NVs.dSync); NVs.ver++; xSemaphoreGive(nvMux); }
 static String jstr(const String &s) { JsonDocument d; d.set(s); String o; serializeJson(d, o); return o; }
-template <typename T> static String jsonOf(const T &v) { String o; serializeJson(v, o); return o; }   // serializeJson(v, str) replaces str, never appends
 // ids like the web's uid(): ms time in base 36 + 4 random base-36 chars
 // (Arduino's String(n, 36) is "" on ESP32: its ultoa only does bases 2..16)
 static String uid36() {
@@ -511,7 +550,7 @@ static void sendDiag() {
   JsonDocument d; d["u"] = aUser; d["v"] = FW_VER; d["rr"] = bootReason; d["prev"] = ascii(bootPrev, 39); d["ui"] = ascii(bcUi, 39); d["boot"] = bcBoots;
   d["heap"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); d["hmin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
   d["ps"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM); d["stk"] = uxTaskGetStackHighWaterMark(nullptr); d["rssi"] = WiFi.RSSI();
-  d["tok"] = aTok.length() > 0; d["sync"] = ascii(NVs.dSync, 39); d["wifi"] = WiFi.SSID();
+  d["tok"] = aTok.length() > 0; d["sync"] = ascii(NVs.dSync, 39); d["wifi"] = WiFi.SSID(); d["rails"] = railInfo;
   String b = "{\"p\":" + jsonOf(d) + "}"; String o; rpc("tama_diag_log", b, o);
 }
 // ---- update over Wi-Fi (firmware published next to the installer, flash/ota.json)
@@ -714,7 +753,20 @@ static void netTask(void *) {
       }
     }
     if (web) { dns->processNextRequest(); web->handleClient(); if (pendSave) doPendingSave(); if (portalStopAt && millis() > portalStopAt) { portalStopAt = 0; portalStop(); } }
-    bool conn = WiFi.status() == WL_CONNECTED;
+    // radio nap: screen off for 2 min -> Wi-Fi off; wake it every 5 min to sync / check messages (off again when done), and at once when the screen turns on
+    static bool napping = false; static uint32_t offSince = 0, napAt = 0, upAt = 0;
+    if (ptScreenOn || web) offSince = millis();
+    if (napping && (ptScreenOn || web || millis() - napAt > 300000UL)) {
+      napping = false; netNapping = false; upAt = millis(); WiFi.mode(WIFI_STA); WiFi.setSleep(true);
+      if (wSsid.length()) WiFi.begin(wSsid.c_str(), wPass.c_str());
+      lastTry = millis(); syncReq = true; lastInbox = 0;
+    }
+    if (!napping && !ptScreenOn && !web && wSsid.length() && millis() - offSince > 120000UL && millis() - upAt > 12000UL &&
+        ((!petOut && !syncReq && lastInbox && (int32_t)(lastInbox - upAt) >= 0 && WiFi.status() == WL_CONNECTED) || millis() - upAt > 60000UL) && NVs.otaState != 3) {
+      napping = true; netNapping = true; napAt = millis(); WiFi.disconnect(true); WiFi.mode(WIFI_OFF);
+    }
+    if (ptWoke) { ptWoke = false; if (millis() - lastSync > 60000) syncReq = true; lastInbox = 0; }   // screen just woke: fresh data now
+    bool conn = !napping && WiFi.status() == WL_CONNECTED;
     if (conn != wasConn) {
       wasConn = conn;
       xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = conn ? 2 : (wSsid.length() ? 1 : 0); NVs.ver++; xSemaphoreGive(nvMux);
@@ -723,13 +775,14 @@ static void netTask(void *) {
     // not connected: every 30 s look for any saved network (every 2 min after several misses)
     static int missN = 0;
     if (conn) missN = 0;
-    if (!conn && nKnown && !web && millis() - lastTry > (missN < 6 ? 30000UL : 120000UL)) { lastTry = millis(); if (!connectKnown()) missN++; else missN = 0; }
+    if (!conn && !napping && nKnown && !web && millis() - lastTry > (missN < 6 ? 30000UL : 120000UL)) { lastTry = millis(); if (!connectKnown()) missN++; else missN = 0; }
     if (conn && !timeSet && time(nullptr) > 1700000000) { timeSet = true; ntpLocal = time(nullptr) + 7 * 3600; }
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
     if (conn && !diagSent && millis() > 8000) sendDiag();
     if (conn && timeSet && (!otaLastCheck ? millis() > 20000 : millis() - otaLastCheck > 6UL * 3600000UL) && NVs.otaState != 3) otaCheck();   // look for a new version at start and every 6 h
-    if (conn && aTok.length() && (syncReq || millis() - lastSync > 300000)) { syncReq = false; lastSync = millis(); doSync(); }
-    if (conn && aTok.length() && millis() - lastInbox > (ptScreenOn ? 15000u : 60000u)) pollInbox();   // walkie: every 15 s, every 60 s with the screen off
+    if (conn) battSend();
+    if (conn && aTok.length() && (syncReq || millis() - lastSync > (ptScreenOn ? 300000UL : 900000UL))) { syncReq = false; lastSync = millis(); doSync(); }
+    if (conn && aTok.length() && millis() - lastInbox > (ptScreenOn ? 15000u : 90000u)) pollInbox();   // walkie: every 15 s, every 90 s with the screen off
     if (conn && aTok.length() && ptScreenOn && millis() - lastContacts > 120000) loadContacts();
     if (playClearAt && millis() > playClearAt) { playClearAt = 0; NVs.playId = 0; publish(); }
     if (conn && aTok.length() && petOut) {
@@ -738,7 +791,7 @@ static void netTask(void *) {
       rpc("tama_save", body, r); delete o;
     }
     static uint32_t lastStat = 0; if (millis() - lastStat > 3000) { lastStat = millis(); xSemaphoreTake(nvMux, portMAX_DELAY); diagStat(); NVs.ver++; xSemaphoreGive(nvMux); crumb("idle"); }
-    vTaskDelay(pdMS_TO_TICKS(web ? 5 : ptScreenOn ? 50 : 200));
+    vTaskDelay(pdMS_TO_TICKS(web ? 5 : ptScreenOn ? 50 : napping ? 500 : 200));
   }
 }
 static void netInit() {

@@ -441,3 +441,15 @@ es8311_handle_t es8311_create(const unsigned int port, const uint16_t dev_addr)
     sensor->dev_addr = dev_addr;
     return (es8311_handle_t) sensor;
 }
+
+// power the codec down (ESP-ADF es8311 suspend sequence); es8311_init() brings it back
+esp_err_t es8311_suspend(es8311_handle_t dev)
+{
+    static const uint8_t seq[][2] = {
+        {ES8311_DAC_REG32, 0x00}, {ES8311_ADC_REG17, 0x00}, {ES8311_SYSTEM_REG0E, 0xFF}, {ES8311_SYSTEM_REG12, 0x02},
+        {ES8311_SYSTEM_REG14, 0x00}, {ES8311_SYSTEM_REG0D, 0xFA}, {ES8311_ADC_REG15, 0x00}, {ES8311_CLK_MANAGER_REG02, 0x10},
+        {ES8311_RESET_REG00, 0x00}, {ES8311_RESET_REG00, 0x1F}, {ES8311_CLK_MANAGER_REG01, 0x30}, {ES8311_CLK_MANAGER_REG01, 0x00},
+        {ES8311_GP_REG45, 0x00}, {ES8311_SYSTEM_REG0D, 0xFC}, {ES8311_CLK_MANAGER_REG02, 0x00}};
+    for (unsigned i = 0; i < sizeof(seq) / 2; i++) ESP_RETURN_ON_ERROR(es8311_write_reg(dev, seq[i][0], seq[i][1]), TAG, "I2C read/write error");
+    return ESP_OK;
+}

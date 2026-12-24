@@ -22,7 +22,9 @@ void pt_saveK(const char *k, const void *p, int len);
 bool pt_loadK(const char *k, void *p, int len);
 // ---- device settings (saved on the board)
 uint16_t ptFps = 0;
-volatile bool ptScreenOn = true;   // device sets it; the net task polls less while the screen is off   // frames actually sent to the screen per second (device fills it)
+volatile bool ptScreenOn = true; volatile bool ptWoke = false, ptDimmed = false;   // screen just woke (net task syncs now) / dimmed
+volatile uint16_t frN = 0; volatile uint32_t frMsSum = 0;   // frames drawn + time spent (battery log)
+   // device sets it; the net task polls less while the screen is off   // frames actually sent to the screen per second (device fills it)
 struct Cfg { uint32_t magic; uint8_t vol, bri, offIx, tap, nWt, nRem, nTask, calLead, calRing, pad[3]; };
 static Cfg CFG = {0x43464732u, 75, 80, 2, 1, 1, 1, 1, 2, 1, {0, 0, 0}};
 static const uint8_t LEAD_M[6] = {0, 5, 10, 15, 30, 60};
@@ -1349,7 +1351,8 @@ static void drawPortal() {
 }
 
 // ---------- Round 4: friends + walkie-talkie (same server data as the web)
-void pt_rec(bool on);          // start/stop microphone recording (device)
+void pt_rec(bool on);
+extern volatile bool audioKeep;          // start/stop microphone recording (device)
 int pt_recLevel();             // 0..100 mic level while recording
 uint32_t pt_recMs();           // recorded length in ms
 static const char *STKEY[13] = {"happy", "hungry", "sleep", "sick", "sad", "dirty", "tired", "angry", "sulk", "sorrow", "cry", "coax", "dead"};
@@ -1464,6 +1467,7 @@ static void go(int s);
 #include "webapps.h"
 // ---------- frame
 static void ptFrame() {
+  audioKeep = ptScreenOn && (scr == SC_TODO || scr == SC_SCHED || scr == SC_WTCHAT);
   const Scene &s = SCENES[P.scene];
   if (frameN % 30 == 0) decay();
   ptBackground();
