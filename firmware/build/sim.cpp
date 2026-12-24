@@ -52,10 +52,11 @@ int main(int argc, char **argv) {
   NV.ncon = 2; strcpy(NV.con[0].u, "lisa"); strcpy(NV.con[0].name, "แม่ลิซ่า"); strcpy(NV.con[0].sp, "cat"); NV.con[0].st = 'a'; NV.con[0].unread = 2;
   strcpy(NV.con[1].u, "pa"); strcpy(NV.con[1].name, "ยาย"); strcpy(NV.con[1].sp, "rabbit"); NV.con[1].st = 'b';
   NV.wtUnread = 2; NV.ver = 2;
-  coinBal = 747; P.stage = 3;
-  go(SC_MENU); run(3); dump("b_menu.raw"); go(SC_INFO); run(2); dump("b_info.raw");
-  go(SC_SHOP); run(2); dump("b_shop.raw"); tap(180, 88 + 106 + 40); run(1); dump("b_shop2.raw");
-  go(SC_WEAR); run(2); dump("b_wear.raw"); tap(260, 160+160+60); run(1); dump("b_wear2.raw");
+  coinBal = 747; P.stage = 3; NV.wtUnread = 2;
+  go(SC_HOME); run(2); dump("z01.raw"); go(SC_APPS); mPage = 0; run(2); dump("z02.raw"); go(SC_TODO); run(2); dump("z03.raw"); go(SC_SETTINGS); run(2); dump("z04.raw");
+  openKb(KB_WIFI); strcpy(kbSsid, "Ban Kratae-2.4G"); run(2); dump("z05.raw");
+  go(SC_PET); run(4); dump("z06.raw"); go(SC_MENU); run(2); dump("z07.raw"); go(SC_SHOP); run(2); dump("z08.raw"); go(SC_WEAR); run(2); dump("z09.raw"); go(SC_INFO); run(2); dump("z10.raw");
+  openHatch("t", false); run(2); dump("z11.raw"); hStep = 1; run(2); dump("z12.raw");
   return 0;
 }
 #include <zlib.h>

@@ -43,19 +43,29 @@ static uint16_t *fb;
 
 // ---------- colour helpers
 static inline uint16_t RGB(uint8_t r, uint8_t g, uint8_t b) { return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3); }
+// RGB565 blend without divisions: spread the channels into one 32-bit word, one multiply (alpha in 32 steps)
 static inline uint16_t blend(uint16_t d, uint16_t s, uint8_t a) {
   if (a >= 250) return s;
   if (a < 4) return d;
-  uint32_t dr = d >> 11, dg = (d >> 5) & 63, db = d & 31, sr = s >> 11, sg = (s >> 5) & 63, sb = s & 31;
-  dr = (sr * a + dr * (255 - a)) / 255; dg = (sg * a + dg * (255 - a)) / 255; db = (sb * a + db * (255 - a)) / 255;
-  return (dr << 11) | (dg << 5) | db;
+  uint32_t a5 = (a + 4) >> 3;
+  uint32_t bg = (d | ((uint32_t)d << 16)) & 0x07E0F81Fu, fg = (s | ((uint32_t)s << 16)) & 0x07E0F81Fu;
+  uint32_t r = ((((fg - bg) * a5) >> 5) + bg) & 0x07E0F81Fu;
+  return (uint16_t)(r | (r >> 16));
+}
+// one colour over a run of pixels: the colour is spread once
+static inline void blendRun(uint16_t *p, int n, uint16_t s, uint8_t a) {
+  if (a >= 250) { for (int i = 0; i < n; i++) p[i] = s; return; }
+  if (a < 4) return;
+  uint32_t a5 = (a + 4) >> 3, fg = (s | ((uint32_t)s << 16)) & 0x07E0F81Fu;
+  for (int i = 0; i < n; i++) { uint32_t bg = (p[i] | ((uint32_t)p[i] << 16)) & 0x07E0F81Fu; uint32_t r = ((((fg - bg) * a5) >> 5) + bg) & 0x07E0F81Fu; p[i] = (uint16_t)(r | (r >> 16)); }
 }
 static inline void px(int x, int y, uint16_t c, uint8_t a = 255) {
   if ((unsigned)x < SW && (unsigned)y < SH) fb[y * SW + x] = blend(fb[y * SW + x], c, a);
 }
 static void rect(int x, int y, int w, int h, uint16_t c, uint8_t a = 255) {
   int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > SW ? SW : x + w, y1 = y + h > SH ? SH : y + h;
-  for (int j = y0; j < y1; j++) { uint16_t *r = fb + j * SW; for (int i = x0; i < x1; i++) r[i] = a >= 250 ? c : blend(r[i], c, a); }
+  if (x1 <= x0) return;
+  for (int j = y0; j < y1; j++) blendRun(fb + j * SW + x0, x1 - x0, c, a);
 }
 static void rrect(int x, int y, int w, int h, int rad, uint16_t c, uint8_t a = 255) {
   if (rad * 2 > h) rad = h / 2;
@@ -66,7 +76,8 @@ static void rrect(int x, int y, int w, int h, int rad, uint16_t c, uint8_t a = 2
     if (dy) inset = rad - (int)sqrtf((float)(rad * rad - dy * dy) + .5f);
     int yy = y + j;
     if ((unsigned)yy >= SH) continue;
-    for (int i = x + inset; i < x + w - inset; i++) if ((unsigned)i < SW) fb[yy * SW + i] = a >= 250 ? c : blend(fb[yy * SW + i], c, a);
+    int i0 = x + inset, i1 = x + w - inset; if (i0 < 0) i0 = 0; if (i1 > SW) i1 = SW;
+    if (i1 > i0) blendRun(fb + yy * SW + i0, i1 - i0, c, a);
   }
 }
 static void rrectLine(int x, int y, int w, int h, int rad, int t, uint16_t c, uint8_t a = 255) {
@@ -1916,7 +1927,11 @@ static void ptTouch(bool down, int x, int y) {
   static int lastX = 0; if (down) lastX = x;
   if (!down && was && !dragging && !holdFired && (scr == SC_HOME || scr == SC_APPS)) {
     int dx = lastX - downX, dy = lastY - downY;
-    if (abs(dx) > 60 && abs(dx) > abs(dy) * 2) { if (dx < 0 && scr == SC_HOME) go(SC_APPS); else if (dx > 0 && scr == SC_APPS) go(SC_HOME); was = down; return; }
+    if (abs(dx) > 50 && abs(dx) > abs(dy) * 2) {
+      if (scr == SC_HOME) { if (dx < 0) { mPage = 0; go(SC_APPS); } }
+      else menuGo(dx < 0 ? 1 : -1);   // carousel: swipe between pages
+      was = down; return;
+    }
   }
   if (!down && was && !dragging && !holdFired) ptTap(downX, downY);
   was = down;
@@ -1924,7 +1939,9 @@ static void ptTouch(bool down, int x, int y) {
 
 // how often the screen needs redrawing (ms): fast only while something moves
 static uint32_t ptFrameMs() {
-  if (scr == SC_PET || scr == SC_GAME || scr == SC_RING || ringing || pt_ms() < toastUntil) return 33;
+  if (ringing || scr == SC_RING) return 33;
+  if (ptDimmed) return 500;   // dimmed: nobody is looking closely
+  if (scr == SC_PET || scr == SC_GAME || pt_ms() < toastUntil) return 33;
   if (scr == SC_WTCHAT || scr == SC_TIMER || scr == SC_KB || recHeld || NV.vBusy) return 50;
   return 250;   // home, menus, lists: only the clock changes
 }

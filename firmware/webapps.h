@@ -3,6 +3,7 @@
 // on top, at the positions/sizes measured from the same page.
 #pragma once
 #include "webui.h"
+#include "ui2.h"   // native header / home / carousel: WD105, WB34, WB40 + stroke icons
 
 // css px -> device px
 static inline int WX(float x) { return 4 + (int)lroundf(x * 1.5f); }
@@ -58,15 +59,25 @@ static int curApp() {
     case SC_TIMER: return AP_TIMER; case SC_WALKIE: case SC_WTCHAT: return AP_WALKIE; case SC_CHAT: return AP_CHAT; }
   return AP_TUNA;
 }
-static void headSeg(); static bool segPair(int s, int &a, int &b);
-static void apClock() {   // header clock: #ap-clk, 13px bold #aeb7f5, right of title
-  headSeg();
-  uint32_t ls = localSec(); char b[8]; snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
-  // the old tuna shortcut (right) is gone: battery % sits there, the clock moves left of it
-  uint16_t hb = fb[WY(3) * SW + WX(193)];
-  rect(WX(194), WY(1), WX(240) - WX(194), WY(37) - WY(1), hb);
-  int bw = battBadge(WX(236), WY(20), W21, C_MU);
-  int w = textW(WB24, b); wTextMid(WB24, b, WX(236) - bw - (bw ? 10 : 0) - w, 8.6f, 20.8f, C_MU);
+static void headSeg(int xr); static bool segPair(int s, int &a, int &b);
+static const char *headTitle() {
+  switch (scr) { case SC_WATER: return "ดื่มน้ำ"; case SC_CHAT: return "คุยกัน"; case SC_SETTINGS: case SC_WIFI: case SC_KB: return "ตั้งค่า";
+    case SC_APPS: return "เมนู"; case SC_ALEDIT: return "ตั้งปลุก"; }
+  return "";
+}
+#define HEAD_B 67   // header band bottom (device px); the coloured line under it stays from the render
+static void apClock() {   // draws the whole header (name kept from the web version)
+  uint16_t hb = fb[WY(3) * SW + WX(150)];
+  rect(4, 11, 360, HEAD_B - 11, hb);
+  rrect(12, 16, 66, 48, 16, 0xFFFF, 26); mask(M2_HOME_32, 29, 24, C_TX);
+  int bw = battBadge(356, 40, W21, C_MU);
+  int a, b2; bool seg = segPair(scr, a, b2);
+  uint32_t ls = localSec(); char t[8]; snprintf(t, sizeof t, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
+  int cw = textW(WB30, t), cx = 356 - bw - (bw ? 12 : 0) - cw;
+  if (seg) { headSeg(356 - bw - 12); return; }   // pills need the room: no clock on the switch screens
+  text(WB30, t, cx, 40 - (int)lroundf(30 * 1.511f / 2), C_MU);
+  const char *ti = headTitle(); char e[64]; ellip(WB34, ti, cx - 12 - 90, e, sizeof e);
+  text(WB34, e, 90, 40 - (int)lroundf(34 * 1.511f / 2), RGB(207, 214, 255));
 }
 // merged apps: two-way switch in the header (งาน | นัด, ปลุก | จับเวลา)
 static bool segPair(int s, int &a, int &b) {
@@ -74,24 +85,26 @@ static bool segPair(int s, int &a, int &b) {
   if (s == SC_ALARM || s == SC_TIMER) { a = SC_ALARM; b = SC_TIMER; return true; }
   return false;
 }
-static void headSeg() {
+static int segX1 = 0, segX2 = 0, segX3 = 0;   // pill edges (device px) for taps
+static void headSeg(int xr) {
   int a, b; if (!segPair(scr, a, b)) return;
   const char *la = a == SC_TODO ? "งาน" : "ปลุก", *lb = a == SC_TODO ? "นัด" : "จับเวลา";
   uint16_t ca = a == SC_TODO ? APPC[AP_TODO] : APPC[AP_ALARM], cb = a == SC_TODO ? APPC[AP_SCHED] : APPC[AP_TIMER];
   bool second = scr == b;
   // pills sit between the home button (ends 42) and the clock (starts 152)
-  // pills sit between the home button (ends 42) and the clock + battery
-  rrect(WX(45), WY(5), WS(92), WS(30), WS(10), 0xFFFF, 20);
-  rrect(WX(second ? 84 : 45), WY(5), WS(second ? 53 : 39), WS(30), WS(10), second ? cb : ca);
-  wTextMidC(WB21, la, 64.5f, 5, 30, second ? C_MU : C_DARK);
-  wTextMidC(WB21, lb, 110.5f, 5, 30, second ? C_DARK : C_MU);
+  int w1 = textW(WB24, la) + 28, w2 = textW(WB24, lb) + 28, x0 = 88; if (x0 + w1 + w2 > xr) { int ex = x0 + w1 + w2 - xr; w1 -= ex / 2; w2 -= ex - ex / 2; }
+  segX1 = x0; segX2 = x0 + w1; segX3 = x0 + w1 + w2;
+  rrect(x0, 16, w1 + w2, 48, 16, 0xFFFF, 20);
+  if (second) rrect(segX2, 16, w2, 48, 16, cb); else rrect(x0, 16, w1, 48, 16, ca);
+  textC(WB24, la, x0 + w1 / 2, 40 - 18, second ? C_MU : C_DARK);
+  textC(WB24, lb, segX2 + w2 / 2, 40 - 18, second ? C_DARK : C_MU);
 }
 static bool tapSeg(int x, int y) {
-  int a, b; if (!segPair(scr, a, b) || y >= WY(40) || x < WX(44) || x >= WX(140)) return false;
-  int to = x < WX(84) ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
+  int a, b; if (!segPair(scr, a, b) || y >= HEAD_B + 4 || x < segX1 || x >= segX3) return false;
+  int to = x < segX2 ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
   return true;
 }
-static bool hitHome(int x, int y) { return y < WY(40) && x < WX(44); }
+static bool hitHome(int x, int y) { return y < HEAD_B + 4 && x < 84; }
 static bool hitTuna(int x, int y) { (void)x; (void)y; return false; }   // the header shortcut was replaced by the battery %
 static void linkR(const char *t, float y, uint16_t c) { textR(W21, t, WX(224), WY(y + 25) - 16, c); }
 static bool inR(int x, int y, float rx, float ry, float rw, float rh) { return x >= WX(rx) && x < WX(rx + rw) && y >= WY(ry) && y < WY(ry + rh); }
@@ -125,17 +138,30 @@ static int schedItems(const char *k, SItem *it, int max) {
   for (int a = 1; a < n; a++) for (int c = a; c > 0 && strcmp(it[c - 1].tm, it[c].tm) > 0; c--) { SItem t = it[c]; it[c] = it[c - 1]; it[c - 1] = t; }
   return n;
 }
+// home: big clock, date, status line, next appointment, 3 big buttons (drawn on the board, background from the render)
+#define HM_TILE_Y 270
+#define HM_TILE 96
+static const int HM_CX[3] = {72, 184, 296};
+static void bgFrom(const uint16_t *shell, int y0, int y1) {   // fill rows with the render's edge colour (its gradient, without the old buttons)
+  for (int y = y0; y < y1; y++) { uint16_t c = shell[y * 360 + 2]; uint16_t *r = fb + (y + 11) * SW + 4; for (int x = 0; x < 360; x++) r[x] = c; }
+}
+static void bigTile(int cx, int y, int sz, uint16_t c, const Mask &m, int rad) {
+  uint16_t sh = (uint16_t)(((((c >> 11) & 31) * 3 / 5) << 11) | ((((c >> 5) & 63) * 3 / 5) << 5) | ((c & 31) * 3 / 5));
+  rrect(cx - sz / 2, y + sz / 14, sz, sz, rad, sh);
+  rrect(cx - sz / 2, y, sz, sz, rad, c);
+  mask(m, cx - m.w / 2, y + (sz - m.h) / 2, C_DARK);
+}
 static void drawWHome() {
-  blitShell(WS_HOME);
+  blitShell(WS_HOME, 0, 120); bgFrom(WS_HOME, 120, 426);
   uint32_t ls = localSec(); char b[64];
   snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
-  int w = textW(WD75, b), x = WX(120) - w / 2, y = WY(8) + (int)lroundf((75 - 1.511f * 75) / 2);
-  text(WD75, b, x, y + 4, RGB(255, 159, 189), 85);   // text-shadow 0 3px 0 #ff9fbd55
-  text(WD75, b, x, y, 0xFFFF);
-  battBadge(WX(236), WY(5), W21, C_MU);
+  int w = textW(WD105, b), x = 184 - w / 2, y = -2;
+  text(WD105, b, x, y + 5, RGB(255, 159, 189), 85);   // pink drop shadow like the web
+  text(WD105, b, x, y, 0xFFFF);
+  battBadge(356, 26, W21, C_MU);
   int yy, m, d; civil(localDay(), yy, m, d);
   snprintf(b, sizeof b, "%s %d %s", WD[weekday()], d, MON[m - 1]);
-  wTextMidC(W24, b, 120, 62, 16, C_MU);
+  textC(WB28, b, 184, 140, C_SOFT);
   // status line: ✓open  💧x.xล.  ⏰hh:mm  📻n
   int open = 0; for (int i = 0; i < NV.ntodo; i++) if (!NV.todo[i].done) open++;
   struct Bit { const SIcon *ic; char t[16]; } bits[4]; int nb = 0;
@@ -145,7 +171,7 @@ static void drawWHome() {
   if (NV.wtUnread) { bits[nb].ic = &SE_RADIO; snprintf(bits[nb].t, 16, "%d", NV.wtUnread); nb++; }
   int tw = 0, gap = textW(W21, "  ");
   for (int i = 0; i < nb; i++) tw += (bits[i].ic ? 22 : 0) + textW(W21, bits[i].t) + (i ? gap : 0);
-  int bx = WX(120) - tw / 2, by = WY(80 + 7) - 16;
+  int bx = 184 - tw / 2, by = 184;
   for (int i = 0; i < nb; i++) {
     if (i) bx += gap;
     if (bits[i].ic) { sicon(*bits[i].ic, bx, by + 6); bx += 22; }
@@ -163,40 +189,58 @@ static void drawWHome() {
       }
     }
     if (best[0]) {
-      char e[140]; ellip(W21, best, WS(190), e, sizeof e); int w = textW(W21, e) + 20 + WS(4) + WS(20);
-      int x0 = WX(120) - w / 2; rrect(x0, WY(100), w, WS(28), WS(14), 0xFFFF, 22);
-      sicon(SE_CAL, x0 + WS(8), WY(114) - 10); wTextMid(W21, e, x0 + WS(8) + 20 + WS(4), 100, 28, C_SOFT);
+      char e[140]; ellip(W24, best, 290, e, sizeof e); int w = textW(W24, e) + 20 + 6 + 24;
+      int x0 = 184 - w / 2; rrect(x0, 216, w, 44, 22, 0xFFFF, 22);
+      sicon(SE_CAL, x0 + 12, 238 - 10); text(W24, e, x0 + 12 + 20 + 6, 238 - 18, C_SOFT);
     }
   }
-  if (NV.wtUnread) {   // .happ.dot i::after on the walkie tile
-    float cx = 162 + 64 - 6, cy = 136 + 4;   // unread walkie messages -> dot on the menu button
-    disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122));
-  }
+  static const char *HL[3] = {"ทูน่า", "งาน·นัด", "เมนู"};
+  const Mask *HM[3] = {&M2_TUNA_52, &M2_TODO_52, &M2_MENU_52}; uint16_t HC[3] = {APPC[AP_TUNA], APPC[AP_TODO], RGB(207, 214, 255)};
+  for (int i = 0; i < 3; i++) { bigTile(HM_CX[i], HM_TILE_Y, HM_TILE, HC[i], *HM[i], 28); textC(WB28, HL[i], HM_CX[i], HM_TILE_Y + HM_TILE + 12, C_TX); }
+  if (NV.wtUnread) { int cx = HM_CX[2] + HM_TILE / 2 - 6, cy = HM_TILE_Y + 6; disc(cx, cy, 12, RGB(20, 24, 66)); disc(cx, cy, 9, RGB(255, 93, 122)); }   // unread walkie -> dot on the menu button
 }
 // page 1: ทูน่า · งาน·นัด · เมนู   (big buttons, .happ i 64px at y 136)
+static int mPage = 0;   // carousel menu page
 static void tapWHome(int x, int y) {
-  static const float BX[3] = {14, 88, 162};
-  for (int i = 0; i < 3; i++) if (inR(x, y, BX[i] - 4, 130, 72, 100)) {
+  for (int i = 0; i < 3; i++) if (x >= HM_CX[i] - 58 && x < HM_CX[i] + 58 && y >= HM_TILE_Y - 10 && y < HM_TILE_Y + HM_TILE + 52) {
     pt_beep(880, 30); listScroll = 0;
-    if (i == 0) go(SC_PET); else if (i == 1) { pt_netCmd(NC_SYNC, 0); go(SC_TODO); } else go(SC_APPS);
+    if (i == 0) go(SC_PET); else if (i == 1) { pt_netCmd(NC_SYNC, 0); go(SC_TODO); } else { mPage = 0; go(SC_APPS); }
     return;
   }
 }
-// page 2: menu 3x3 (.happ i 54px)
-static const float MX[3] = {25, 95, 165}, MY[3] = {53, 129.5f, 206};
+// menu: one big button per page, ‹ › or swipe (a carousel)
+struct MEnt { int to; const char *l; const Mask *ic; uint16_t c; };
+#define M_N 9
+static const MEnt *ments() {
+  static MEnt E[M_N] = {{SC_PET, "ทูน่า", &M2_TUNA_104, 0}, {SC_CHAT, "คุยกัน", &M2_CHAT_104, 0}, {SC_TODO, "งาน·นัด", &M2_TODO_104, 0}, {SC_WATER, "ดื่มน้ำ", &M2_WATER_104, 0},
+    {SC_ALARM, "ปลุก·เวลา", &M2_ALARM_104, 0}, {SC_WALKIE, "วอ", &M2_WALKIE_104, 0}, {SC_GAMES, "มินิเกม", &M2_GAME_104, 0}, {SC_FRIENDS, "เพื่อน", &M2_FRIENDS_104, 0}, {SC_SETTINGS, "ตั้งค่า", &M2_GEAR_104, 0}};
+  static bool init = false;
+  if (!init) { init = true; uint16_t c[M_N] = {APPC[AP_TUNA], APPC[AP_CHAT], APPC[AP_TODO], APPC[AP_WATER], APPC[AP_ALARM], APPC[AP_WALKIE], RGB(255, 159, 67), RGB(195, 155, 255), RGB(207, 214, 255)}; for (int i = 0; i < M_N; i++) E[i].c = c[i]; }
+  return E;
+}
+static void menuGo(int d) { mPage = (mPage + d + M_N) % M_N; pt_beep(990, 15); }
 static void drawWApps() {
-  blitShell(WS_MENU);
-  if (NV.wtUnread) { float cx = MX[2] + 50 - 4, cy = MY[1] + 3; disc(WX(cx), WY(cy), WS(8), RGB(20, 24, 66)); disc(WX(cx), WY(cy), WS(6), RGB(255, 93, 122)); }
+  blitShell(WS_MENU, 0, 60); bgFrom(WS_MENU, 60, 426);
+  const MEnt &e = ments()[mPage];
+  bigTile(184, 96, 196, e.c, *e.ic, 48);
+  rrect(12, 150, 62, 96, 20, 0xFFFF, 26); mask(M2_LEFT_40, 43 - 20, 198 - 20, C_TX);
+  rrect(294, 150, 62, 96, 20, 0xFFFF, 26); mask(M2_RIGHT_40, 325 - 20, 198 - 20, C_TX);
+  textC(WB40, e.l, 184, 318, C_TX);
+  if (e.to == SC_WALKIE && NV.wtUnread) { disc(184 + 98 - 10, 96 + 10, 14, RGB(20, 24, 66)); disc(184 + 98 - 10, 96 + 10, 11, RGB(255, 93, 122)); }
+  int dw = M_N * 22 + 14, dx = 184 - dw / 2;
+  for (int i = 0; i < M_N; i++) { int w = i == mPage ? 30 : 12; rrect(dx, 400, w, 12, 6, i == mPage ? RGB(207, 214, 255) : 0xFFFF, i == mPage ? 255 : 70); dx += w + 10; }
   apClock();
 }
 static void tapWApps(int x, int y) {
-  for (int i = 0; i < 9; i++) if (inR(x, y, MX[i % 3] - 10, MY[i / 3] - 3, 70, 76)) {
+  if (y >= 140 && y < 260 && x < 84) { menuGo(-1); return; }
+  if (y >= 140 && y < 260 && x >= 284) { menuGo(1); return; }
+  if (y >= 86 && y < 360 && x >= 84 && x < 284) {
     pt_beep(880, 30); listScroll = 0;
-    static const int to[9] = {SC_PET, SC_CHAT, SC_TODO, SC_WATER, SC_ALARM, SC_WALKIE, SC_GAMES, SC_FRIENDS, SC_SETTINGS};
-    if (to[i] == SC_TODO || to[i] == SC_WATER || to[i] == SC_ALARM) pt_netCmd(NC_SYNC, 0);
-    if (to[i] == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
-    if (to[i] == SC_FRIENDS) pt_netCmd(NC_FRIENDS, 0);
-    go(to[i]); return;
+    int to = ments()[mPage].to;
+    if (to == SC_TODO || to == SC_WATER || to == SC_ALARM) pt_netCmd(NC_SYNC, 0);
+    if (to == SC_WALKIE) pt_netCmd(NC_WT_CONTACTS, 0);
+    if (to == SC_FRIENDS) pt_netCmd(NC_FRIENDS, 0);
+    go(to);
   }
 }
 
@@ -500,7 +544,8 @@ enum { KB_WIFI, KB_USER, KB_PIN };
 static uint8_t kbMode = KB_WIFI, kbShift = 0, kbSym = 0, kbShow = 1, kbPage = 0; static char kbBuf[72] = "", kbSsid[33] = "", kbUser[24] = "";
 static uint32_t kbMsgSeen = 0;
 static void openWifi() { listScroll = 0; pt_netCmd(NC_SCAN, 0); go(SC_WIFI); }
-static void openKb(int mode) { kbMode = mode; kbBuf[0] = 0; kbShift = 0; kbSym = 0; kbPage = 0; kbShow = mode != KB_PIN; go(SC_KB); }
+static int8_t kbGroup = -1;
+static void openKb(int mode) { kbGroup = -1; kbMode = mode; kbBuf[0] = 0; kbShift = 0; kbSym = 0; kbPage = 0; kbShow = mode != KB_PIN; go(SC_KB); }
 static void openLogin() { if (NV.wifi != 2) { toast("ต่อ Wi-Fi ก่อนนะ"); openWifi(); return; } openKb(KB_USER); }
 static void bars(int x, int y, int rssi, uint16_t c) {   // 4 signal bars
   int lv = rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : 1;
@@ -546,53 +591,57 @@ static void tapWWifi(int x, int y) {
     openKb(KB_WIFI); return;
   }
 }
-// keyboard: big keys, 5 x 4 per page + page tabs (device px)
-
-static const char *KB_PAGES[4] = {"abcdefghijklmnopqrst", "uvwxyz._-@1234567890", "!#$%&*+=?/()[]{}<>~^", ";:'\",|\\`  "};
-static const char *KB_TABS[4] = {"abc", "uvw 123", "#+=", "อื่นๆ"};
-#define KG_X0 10
-#define KG_W 70
-#define KG_H 50
-#define KG_Y0 184
-#define KT_Y 144
-#define KB_Y 386
+// keyboard for a small screen: 3 tabs (abc / 123 / #+=), 3x3 big group keys; tap a group -> its 3-4 letters as huge keys
+static const char *KG_LET[9] = {"abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz", ".-_@"};
+static const char *KG_SYM[9] = {".-_@", "!?#", "$%&", "*+=", "/\\|", "()[]", "{}<>", ":;'\"", ",`~^"};
+static const char *KB_TABS[3] = {"abc", "123", "#+="};
+#define KT_Y 146
+#define KG_Y0 196
+#define KG_H 62
+#define KB_Y 388
 static void kbKey(int x, int y, int w, int h, const char *lab, uint16_t bg, uint8_t al, uint16_t fg, const Font &f) {
-  rrect(x + 2, y + 2, w - 4, h - 4, 12, bg, al); int tw = textW(f, lab); text(f, lab, x + w / 2 - tw / 2, y + h / 2 - (int)(f.size * 0.76f), fg);
+  rrect(x + 2, y + 2, w - 4, h - 4, 14, bg, al); int tw = textW(f, lab); text(f, lab, x + w / 2 - tw / 2, y + h / 2 - (int)(f.size * 0.76f), fg);
 }
-static int kbPages() { return kbMode == KB_USER ? 2 : 4; }
-static char kbChar(int pg, int i) { char c = KB_PAGES[pg][i]; if (kbShift && c >= 'a' && c <= 'z') c -= 32; return c; }
+static const char *kbGroupStr(int g) { return kbPage == 2 ? KG_SYM[g] : KG_LET[g]; }
 static void drawKb() {
   blitShell(WS_SETTINGS, 0, 64); rect(4, 75, 360, 362, RGB(17, 20, 56));
   const char *title = kbMode == KB_WIFI ? "รหัส Wi-Fi" : kbMode == KB_USER ? "ชื่อผู้ใช้ (เหมือนในเว็บ)" : "PIN 8 หลัก";
   char b[96]; if (kbMode == KB_WIFI) snprintf(b, sizeof b, "%s · %s", title, kbSsid); else strlcpy(b, title, sizeof b);
-  char e[96]; ellip(W21, b, 330, e, sizeof e); text(W21, e, 16, 72, C_MU);
+  char e[96]; ellip(W21, b, 330, e, sizeof e); text(W21, e, 16, 74, C_MU);
   // field
-  rrect(10, 96, 348, 44, 14, 0xFFFF, 26);
+  rrect(10, 98, 348, 44, 14, 0xFFFF, 26);
   int n = strlen(kbBuf), tw, tx;
-  if (kbShow) { tw = textW(WB25, kbBuf); tx = tw > 240 ? 22 - (tw - 240) : 22; text(WB25, kbBuf, tx, 99, C_TX); }
-  else { int slots = kbMode == KB_PIN ? 8 : n; tx = 32; for (int i = 0; i < slots && i < 18; i++) { if (i < n) disc(tx + i * 28, 118, 9, C_TX); else disc(tx + i * 28, 118, 4, C_DIM); } tw = n ? n * 28 - 16 : -8; }
-  if ((pt_ms() / 500) & 1) rect(tx + tw + 3, 103, 3, 30, APPC[AP_TUNA]);
-  if (kbMode != KB_PIN) { rrect(282, 100, 72, 36, 12, 0xFFFF, 34); textC(W21, kbShow ? "ซ่อน" : "ดู", 318, 102, C_SOFT); }
+  if (kbShow) { tw = textW(WB25, kbBuf); tx = tw > 240 ? 22 - (tw - 240) : 22; text(WB25, kbBuf, tx, 101, C_TX); }
+  else { int slots = kbMode == KB_PIN ? 8 : n; tx = 32; for (int i = 0; i < slots && i < 18; i++) { if (i < n) disc(tx + i * 28, 120, 9, C_TX); else disc(tx + i * 28, 120, 4, C_DIM); } tw = n ? n * 28 - 16 : -8; }
+  if ((pt_ms() / 500) & 1) rect(tx + tw + 3, 105, 3, 30, APPC[AP_TUNA]);
+  if (kbMode != KB_PIN) { rrect(282, 102, 72, 36, 12, 0xFFFF, 34); textC(W21, kbShow ? "ซ่อน" : "ดู", 318, 104, C_SOFT); }
   if (kbMode == KB_PIN) {   // number pad 3x4
     static const char *P[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "ลบ", "0", "ตกลง"};
     for (int i = 0; i < 12; i++) {
-      int x = 10 + (i % 3) * 116, y = 150 + (i / 3) * 71; bool ok = i == 11, wd = ok || i == 9;
+      int x = 10 + (i % 3) * 116, y = 152 + (i / 3) * 71; bool ok = i == 11, wd = ok || i == 9;
       rrect(x, y, 110, 65, 16, ok ? APPC[AP_TODO] : 0xFFFF, ok ? 255 : 26);
       int w = textW(wd ? WB25 : WD39, P[i]); text(wd ? WB25 : WD39, P[i], x + 55 - w / 2, y + (wd ? 13 : 5), ok ? C_DARK : C_TX);
     }
-    return;
+    apClock(); return;
   }
-  int np = kbPages(), tabW = 348 / np;
-  if (kbPage >= np) kbPage = 0;
-  for (int i = 0; i < np; i++) { bool on = kbPage == i; kbKey(10 + i * tabW, KT_Y, tabW, 40, KB_TABS[i], on ? APPC[AP_SCHED] : 0xFFFF, on ? 255 : 22, on ? C_DARK : C_MU, WB24); }
-  for (int i = 0; i < 20; i++) {
-    char c = kbChar(kbPage, i); if (!c || c == ' ') continue;
-    char lab[2] = {c, 0}; kbKey(KG_X0 + (i % 5) * KG_W, KG_Y0 + (i / 5) * KG_H, KG_W, KG_H, lab, 0xFFFF, 26, C_TX, WB25);
+  if (kbMode == KB_USER && kbPage == 2) kbPage = 0;
+  for (int i = 0; i < 3; i++) { bool on = kbPage == i, dis = kbMode == KB_USER && i == 2; kbKey(10 + i * 116, KT_Y, 116, 44, KB_TABS[i], on ? APPC[AP_SCHED] : 0xFFFF, on ? 255 : dis ? 10 : 22, on ? C_DARK : C_MU, WB24); }
+  if (kbPage == 1) {   // digits 1-9 (0 sits bottom-left)
+    for (int i = 0; i < 9; i++) { char lab[2] = {(char)('1' + i), 0}; kbKey(10 + (i % 3) * 116, KG_Y0 + (i / 3) * KG_H, 116, KG_H, lab, 0xFFFF, 26, C_TX, WD39); }
+  } else if (kbGroup < 0) {
+    for (int i = 0; i < 9; i++) { char lab[8]; strlcpy(lab, kbGroupStr(i), sizeof lab); if (kbShift) for (char *q = lab; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+      kbKey(10 + (i % 3) * 116, KG_Y0 + (i / 3) * KG_H, 116, KG_H, lab, 0xFFFF, 26, C_TX, WB28); }
+  } else {   // one group open: its characters as huge keys
+    const char *g = kbGroupStr(kbGroup); int k = strlen(g), cols = k == 4 ? 2 : 3, rows = k == 4 ? 2 : 1, kw = 348 / cols, kh = 3 * KG_H / rows;
+    for (int i = 0; i < k; i++) { char lab[2] = {g[i], 0}; if (kbShift && lab[0] >= 'a' && lab[0] <= 'z') lab[0] -= 32;
+      kbKey(10 + (i % cols) * kw, KG_Y0 + (i / cols) * kh, kw, kh, lab, APPC[AP_SCHED], 255, C_DARK, WB40); }
   }
-  kbKey(10, KB_Y, 70, 50, kbShift ? "ABC" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX, WB24);
-  kbKey(80, KB_Y, 104, 50, "เว้นวรรค", 0xFFFF, 26, C_TX, WB24);
+  if (kbPage == 1) kbKey(10, KB_Y, 70, 50, "0", 0xFFFF, 40, C_TX, WB28);
+  else kbKey(10, KB_Y, 70, 50, kbShift ? "A" : "Aa", kbShift ? APPC[AP_TUNA] : 0xFFFF, kbShift ? 255 : 40, kbShift ? C_DARK : C_TX, WB24);
+  kbKey(80, KB_Y, 104, 50, kbGroup >= 0 ? "‹ กลับ" : "เว้นวรรค", 0xFFFF, 26, C_TX, WB24);
   kbKey(184, KB_Y, 76, 50, "ลบ", 0xFFFF, 40, C_TX, WB24);
   kbKey(260, KB_Y, 98, 50, "ตกลง", APPC[AP_TODO], 255, C_DARK, WB24);
+  apClock();
 }
 static void kbAdd(char c) { int n = strlen(kbBuf); int max = kbMode == KB_PIN ? 8 : kbMode == KB_USER ? 16 : 63; if (n < max) { kbBuf[n] = c; kbBuf[n + 1] = 0; } }
 static void kbDel() { int n = strlen(kbBuf); if (n) kbBuf[n - 1] = 0; }
@@ -611,13 +660,25 @@ static void tapKb(int x, int y) {
     if (i == 9) kbDel(); else if (i == 11) kbOk(); else kbAdd(i == 10 ? '0' : '1' + i);
     return;
   }
-  if (y >= KT_Y && y < KT_Y + 40) { int np = kbPages(), i = (x - 10) / (348 / np); if (i >= 0 && i < np) kbPage = i; return; }
-  if (y >= KB_Y) { pt_beep(1200, 10); if (x < 80) kbShift ^= 1; else if (x < 184) kbAdd(' '); else if (x < 260) kbDel(); else kbOk(); return; }
-  if (y < KG_Y0 || y >= KG_Y0 + 4 * KG_H) return;
-  int c = (x - KG_X0) / KG_W, r = (y - KG_Y0) / KG_H; if (c < 0 || c > 4) return;
-  char ch = kbChar(kbPage, r * 5 + c); if (!ch || ch == ' ') return;
-  if (kbMode == KB_USER && !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-')) return;
-  pt_beep(1200, 10); kbAdd(ch);
+  if (y >= KT_Y && y < KT_Y + 44) { int i = (x - 10) / 116; if (i >= 0 && i < 3 && !(kbMode == KB_USER && i == 2)) { kbPage = i; kbGroup = -1; } return; }
+  auto addc = [](char ch) {
+    if (kbShift && ch >= 'a' && ch <= 'z') ch -= 32;
+    if (kbMode == KB_USER && !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-')) { toast("ชื่อผู้ใช้ใช้ได้แค่ a-z 0-9 . _ -"); return; }
+    pt_beep(1200, 10); kbAdd(ch);
+  };
+  if (y >= KB_Y) {
+    if (x < 80) { if (kbPage == 1) addc('0'); else { kbShift ^= 1; pt_beep(1200, 10); } }
+    else if (x < 184) { if (kbGroup >= 0) kbGroup = -1; else addc(' '); }
+    else if (x < 260) { pt_beep(1200, 10); kbDel(); }
+    else { pt_beep(1200, 10); kbOk(); }
+    return;
+  }
+  if (y < KG_Y0 || y >= KG_Y0 + 3 * KG_H) return;
+  if (kbPage == 1) { int c = (x - 10) / 116, r = (y - KG_Y0) / KG_H; if (c >= 0 && c < 3) addc('1' + r * 3 + c); return; }
+  if (kbGroup < 0) { int c = (x - 10) / 116, r = (y - KG_Y0) / KG_H; if (c >= 0 && c < 3) { kbGroup = r * 3 + c; pt_beep(1100, 10); } return; }
+  const char *g = kbGroupStr(kbGroup); int k = strlen(g), cols = k == 4 ? 2 : 3, rows = k == 4 ? 2 : 1, kw = 348 / cols, kh = 3 * KG_H / rows;
+  int c = (x - 10) / kw, r = (y - KG_Y0) / kh, i = r * cols + c;
+  if (c >= 0 && c < cols && i < k) { addc(g[i]); kbGroup = -1; }
 }
 
 // ======================= settings (web style) =======================
