@@ -392,10 +392,11 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS, SC_WIFI, SC_KB, SC_HATCH };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS, SC_WIFI, SC_KB, SC_HATCH, SC_SHOP, SC_WEAR };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
+#define PANEL_BG NAVY
 static const uint16_t PINK = 0xFCF7;   // #ff9fbd
 static const uint16_t GOLD = 0xFE8C;   // #ffd166
 #define FAB_X 274
@@ -610,18 +611,33 @@ static void bigRow(int i, const Icon *ic, const char *label, bool on, const char
 }
 static int rowAt(int y) { if (y < LIST_Y0) return -1; int r = (y - LIST_Y0 + (int)listScroll); if (r % (ROW_H + ROW_GAP) >= ROW_H) return -1; return r / (ROW_H + ROW_GAP); }
 
+// ---- coins (the web's S.coins), shop and wardrobe ------------------------------------------------
+static int32_t coinBal = -1;            // -1: unknown (no account yet / not loaded)
+static bool coinDirty = false;          // spent on the board, not pushed yet
+static uint64_t wOwn = 0, wBought = 0;  // outfits owned (web S.inv.w) / bought on the board, by WID index
+static uint8_t wearDirty = 0;           // outfit choice changed: write the wear map
+static void coinPill(int xr, int y) {   // gold pill, right edge at xr
+  char b[16]; snprintf(b, sizeof b, "%d", coinBal < 0 ? 0 : (int)coinBal);
+  int tw = textW(F26, b), w = tw + 56, x = xr - w;
+  rrect(x, y, w, 46, 23, RGB(255, 209, 102), 40);
+  rrect(x + 10, y + 11, 24, 24, 12, RGB(255, 209, 102)); rrect(x + 15, y + 16, 14, 14, 7, RGB(230, 170, 40));
+  text(F26, b, x + 42, y + 3, RGB(255, 209, 102));
+}
 // main menu: only what works today
 static const int MENU_N = 3;
 static void drawMenu() {
   rect(4, 11, 360, 426, NAVY, 240);
-  bigRow(0, &TAB_CARE, "เลี้ยง", false, "อาหาร ของเล่น ยา นอน", RGB(174, 183, 245));
-  bigRow(1, &TAB_SCENE, "ฉาก", false, SCENES[P.scene].name, RGB(174, 183, 245));
-  bigRow(2, &TAB_INFO, "ข้อมูล", false, STMSG[petState()], RGB(174, 183, 245));
-  bigRow(3, &TAB_HOME, "หน้าหลัก", false, "นาฬิกา · แอป", RGB(174, 183, 245));
-  bigRow(4, EMOJI[43], "มินิเกม", false, "เล่นได้ดาว", RGB(174, 183, 245));
-  bigRow(5, EMOJI[63], "เพื่อน", false, "สัตว์ของทุกคน", RGB(174, 183, 245));
+  bigRow(0, EMOJI[8], "ร้านค้า", false, "อาหารพิเศษ ใช้เหรียญ", GOLD);
+  bigRow(1, &TAB_CARE, "เลี้ยง", false, "อาหาร ของเล่น ยา นอน", RGB(174, 183, 245));
+  bigRow(2, &TAB_SCENE, "ฉาก", false, SCENES[P.scene].name, RGB(174, 183, 245));
+  bigRow(3, EMOJI[14], "แต่งตัว", false, "หมวก เสื้อ ของตกแต่ง", RGB(174, 183, 245));
+  bigRow(4, &TAB_INFO, "ข้อมูล", false, STMSG[petState()], RGB(174, 183, 245));
+  bigRow(5, EMOJI[43], "มินิเกม", false, "เล่นได้ดาว", RGB(174, 183, 245));
+  bigRow(6, EMOJI[63], "เพื่อน", false, "สัตว์ของทุกคน", RGB(174, 183, 245));
+  bigRow(7, &TAB_HOME, "หน้าหลัก", false, "นาฬิกา · แอป", RGB(174, 183, 245));
   panelHeader("เมนู", false);
-  scrollBar(listMax(6, ROW_H));
+  if (coinBal >= 0) { char cb[16]; snprintf(cb, sizeof cb, "%d", (int)coinBal); coinPill(12 + textW(F26, cb) + 56, 21); }
+  scrollBar(listMax(8, ROW_H));
 }
 static void drawCats() {
   rect(4, 11, 360, 426, NAVY, 240);
@@ -678,12 +694,21 @@ static void drawScenes() {
   panelHeader("ฉาก", true);
   scrollBar(listMax(NSCENE, ROW_H));
 }
+static void openHatch(const char *cause, bool fromInfo);
+static uint32_t infoAskAt = 0; static int infoBtnY = 0;
 static void drawInfo() {
-  rect(4, 11, 360, 426, NAVY, 240);
-  char b[80]; int y = 86;
-  snprintf(b, sizeof b, "%s · %s · %s", P.name, SPTH[spIdx(P.species)], STAGES[P.stage].n); text(F32, b, 20, y, 0xFFFF); y += 46;
+  rect(4, 11, 360, 426, PANEL_BG);
+  char b[96]; int y = 86 - (int)listScroll;
+  snprintf(b, sizeof b, "%s · %s", P.name, SPTH[spIdx(P.species)]); text(F32, b, 20, y, 0xFFFF); y += 48;
   float ad = ageDays();
-  snprintf(b, sizeof b, "อายุ %d วัน %d ชม.", (int)ad, (int)((ad - (int)ad) * 24)); text(F26, b, 20, y, RGB(174, 183, 245)); y += 42;
+  if (ad < 1) snprintf(b, sizeof b, "ช่วงวัย: %s · อายุ %d ชม.", STAGES[P.stage].n, (int)(ad * 24)); else snprintf(b, sizeof b, "ช่วงวัย: %s · อายุ %d วัน", STAGES[P.stage].n, (int)ad);
+  text(F20, b, 20, y, RGB(174, 183, 245)); y += 32;
+  if (!P.dead && P.stage < 4) {
+    float left = STAGES[P.stage].end - ad; if (left < 0) left = 0;
+    if (left < 1) snprintf(b, sizeof b, "โตเป็นช่วงถัดไปในอีก %d ชม.", (int)ceilf(left * 24)); else snprintf(b, sizeof b, "โตเป็นช่วงถัดไปในอีก %d วัน", (int)ceilf(left));
+    text(F20, b, 20, y, RGB(174, 183, 245)); y += 32;
+  }
+  y += 6;
   const char *lb[4] = {"อิ่ม", "สุข", "พลัง", "สะอาด"};
   float v[4] = {P.food, P.fun, P.energy, P.clean};
   uint16_t col[4] = {RGB(255, 159, 67), RGB(255, 107, 154), RGB(255, 212, 71), RGB(95, 211, 255)};
@@ -693,8 +718,24 @@ static void drawInfo() {
     snprintf(b, sizeof b, "%d", (int)v[i]); textR(F26, b, 352, y, 0xFFFF); y += 44;
   }
   y += 4;
-  rrect(20, y, 328, 58, 18, RGB(255, 125, 99), 55); textC(F20, "เริ่มตัวใหม่ (แตะค้าง 2 วิ)", 184, y + 14, RGB(255, 180, 164));
+  rrect(20, y, 328, 92, 18, 0xFFFF, 22);
+  snprintf(b, sizeof b, "กิน %u · เล่น %u · อาบน้ำ %u · ยา %u", (unsigned)P.cntFeed, (unsigned)P.cntPlay, (unsigned)P.cntBath, (unsigned)P.cntMed); textC(F20, b, 184, y + 10, 0xFFFF);
+  snprintf(b, sizeof b, "ดาว %d%s", (int)P.stars, coinBal >= 0 ? "" : ""); int tw = textW(F26, b);
+  char c2[24] = ""; if (coinBal >= 0) snprintf(c2, sizeof c2, "   เหรียญ %d", (int)coinBal);
+  int tw2 = textW(F26, c2), x0 = 184 - (tw + tw2) / 2;
+  text(F26, b, x0, y + 46, GOLD); if (c2[0]) text(F26, c2, x0 + tw, y + 46, RGB(255, 209, 102));
+  y += 104;
+  bool ask = infoAskAt && pt_ms() - infoAskAt < 3000; if (!ask) infoAskAt = 0;
+  infoBtnY = y + (int)listScroll;
+  rrect(20, y, 328, 58, 18, RGB(255, 125, 99), ask ? 150 : 55); textC(F20, ask ? "แตะอีกครั้งเพื่อยืนยัน" : "เริ่มเลี้ยงตัวใหม่ (แตะ 2 ครั้ง)", 184, y + 14, ask ? 0xFFFF : RGB(255, 180, 164));
   panelHeader("ข้อมูล", true);
+}
+static float infoMax() { float h = infoBtnY + 58 + 16 - 437; return h > 0 ? h : 0; }
+static void tapInfo(int x, int y) {
+  (void)x; int by = infoBtnY - (int)listScroll;
+  if (y < by || y >= by + 58) return;
+  if (infoAskAt && pt_ms() - infoAskAt < 3000) { infoAskAt = 0; openHatch("ถูกรีเซ็ต", true); }
+  else { infoAskAt = pt_ms(); pt_beep(990, 30); }
 }
 
 // ---------- Round 2: home screen + apps (todo, water, alarm, timer) + kids games
@@ -1528,6 +1569,142 @@ static void tapHatch(int x, int y) {
     go(SC_PET);
   }
 }
+
+static int widIdx(const char *id) { for (int i = 0; i < NWID; i++) if (!strcmp(WID[i], id)) return i; return -1; }
+static bool spendCoins(int n) {
+  if (coinBal < 0) { toast("เข้าบัญชีก่อน ถึงจะใช้เหรียญได้"); return false; }
+  if (coinBal < n) { char b[64]; snprintf(b, sizeof b, "เหรียญไม่พอ ขาดอีก %d", (int)(n - coinBal)); toast(b); return false; }
+  coinBal -= n; coinDirty = true; dirtyFlag = true; return true;
+}
+static void coinHeader(const char *title) {
+  rect(4, 11, 360, 66, NAVY, 255);
+  rrect(12, 18, 110, 52, 16, 0xFFFF, 30); text(F26, "‹ กลับ", 22, 22, 0xFFFF);
+  text(F32, title, 134, 20, PINK);
+  coinPill(354, 21);
+}
+struct ShopIt { const char *n, *d; uint8_t emo; uint8_t price; };
+static const ShopIt SHOP[5] = {{"เค้กสตรอว์เบอร์รี", "อิ่ม +30 สุข +20", 8, 15}, {"ซูชิปลาทูน่า", "อิ่ม +50", 7, 20}, {"นมชมพูพลังงาน", "พลัง +40", 2, 15},
+                               {"สบู่ฟองนุ่ม", "สะอาด 100 สุข +10", 23, 10}, {"ยาวิเศษ", "หายป่วยทันที", 24, 30}};
+static int shopArm = -1; static uint32_t shopArmAt = 0;
+#define SH_Y0 88
+#define SH_H 96
+static void drawShop() {
+  rect(4, 11, 360, 426, PANEL_BG);
+  if (shopArm >= 0 && pt_ms() - shopArmAt > 3000) shopArm = -1;
+  for (int i = 0; i < 5; i++) {
+    int y = SH_Y0 + i * (SH_H + 10) - (int)listScroll; if (y > 437 || y + SH_H < 70) continue;
+    const ShopIt &it = SHOP[i]; bool arm = shopArm == i, shortC = coinBal >= 0 && coinBal < it.price;
+    rrect(14, y, 340, SH_H, 24, arm ? PINK : 0xFFFF, arm ? 56 : 28);
+    if (arm) rrectLine(14, y, 340, SH_H, 24, 3, PINK);
+    iconS(*EMOJI[it.emo], 24, y + 18, 60);
+    text(F26, it.n, 96, y + 10, 0xFFFF);
+    text(F20, arm ? "แตะอีกครั้ง" : it.d, 98, y + 54, arm ? RGB(255, 210, 224) : RGB(174, 183, 245));
+    char b[24]; uint16_t bg, fg; uint8_t ba;
+    if (arm) { strcpy(b, "ซื้อเลย"); bg = PINK; fg = RGB(42, 16, 32); ba = 255; }
+    else if (shortC) { snprintf(b, sizeof b, "ขาด %d", (int)(it.price - coinBal)); bg = 0xFFFF; fg = RGB(138, 144, 184); ba = 26; }
+    else { snprintf(b, sizeof b, "%d", it.price); bg = RGB(255, 209, 102); fg = RGB(255, 209, 102); ba = 46; }
+    int tw = textW(F26, b), cw = tw + (arm || shortC ? 24 : 50), cx = 342 - cw;
+    rrect(cx, y + 48, cw, 40, 14, bg, ba);
+    if (!arm && !shortC) { rrect(cx + 10, y + 56, 24, 24, 12, RGB(255, 209, 102)); rrect(cx + 15, y + 61, 14, 14, 7, RGB(230, 170, 40)); text(F26, b, cx + 40, y + 49, fg); }
+    else text(F26, b, cx + 12, y + 49, fg);
+  }
+  coinHeader("ร้านค้า");
+  scrollBar(listMax(5, SH_H));
+}
+static void tapShop(int x, int y) {
+  (void)x; if (y < SH_Y0) return;
+  int r = (y - SH_Y0 + (int)listScroll); if (r % (SH_H + 10) >= SH_H) return; r /= SH_H + 10; if (r < 0 || r >= 5) return;
+  const ShopIt &it = SHOP[r];
+  if (P.dead) { toast("ยังไม่มีสัตว์ให้ใช้ของ"); return; }
+  if (coinBal < 0) { toast("เข้าบัญชีก่อน ถึงจะใช้เหรียญได้"); return; }
+  if (coinBal < it.price) { char b[64]; snprintf(b, sizeof b, "เหรียญไม่พอ ขาดอีก %d", (int)(it.price - coinBal)); toast(b); shopArm = -1; return; }
+  if (shopArm != r || pt_ms() - shopArmAt > 3000) { shopArm = r; shopArmAt = pt_ms(); pt_beep(990, 30); return; }
+  shopArm = -1; if (!spendCoins(it.price)) return;
+  switch (r) {
+    case 0: P.food = clampf(P.food + 30); P.fun = clampf(P.fun + 20); break;
+    case 1: P.food = clampf(P.food + 50); break;
+    case 2: P.energy = clampf(P.energy + 40); break;
+    case 3: P.clean = 100; P.fun = clampf(P.fun + 10); break;
+    case 4: P.sick = 0; P.sickH = 0; break;
+  }
+  if (r <= 1) { P.cntFeed++; eatT = 60; fxEmo = it.emo; } else if (r == 3) { P.cntBath++; bathT = 90; } else if (r == 4) P.cntMed++;
+  P.sleeping = 0; addFloat(petX + 22, petY - 60, 1, it.emo); pt_beep(1175, 80);
+  pt_save(&P, sizeof(P));
+  char b[96]; snprintf(b, sizeof b, "ให้%sแล้ว · %s", it.n, it.d); toast(b);
+  go(SC_PET);
+}
+// wardrobe (same catalogue as the web: 3 per stage + extras, the first of each stage is free)
+struct WItem { const char *id, *n; };
+static const WItem WH[5][3] = {{{"hb1", "หมวกปอมปอม"}, {"hb2", "หมวกบอนเน็ต"}, {"hb3", "หมวกเป็ด"}}, {{"hc1", "หมวกแก๊ป"}, {"hc2", "หมวกใบพัด"}, {"hc3", "หมวกฟาง"}},
+  {{"ht1", "ผ้าคาดหัว"}, {"ht2", "หมวกบีนนี่"}, {"ht3", "หูฟัง"}}, {{"ha1", "หมวกทรงสูง"}, {"ha2", "หมวกเชฟ"}, {"ha3", "หมวกคาวบอย"}}, {{"he1", "หมวกแก๊ปคุณปู่"}, {"he2", "หมวกปีกกว้าง"}, {"he3", "หมวกไหมพรม"}}};
+static const WItem WS_[5][3] = {{{"sb1", "ชุดหมีเหลือง"}, {"sb2", "เสื้อลายจุด"}, {"sb3", "เสื้อลายทางฟ้า"}}, {{"sc1", "เสื้อยืดลายทาง"}, {"sc2", "เอี๊ยมยีนส์"}, {"sc3", "เสื้อกะลาสี"}},
+  {{"st1", "ฮู้ดดี้"}, {"st2", "เสื้อบาส"}, {"st3", "แจ็กเก็ตยีนส์"}}, {{"sa1", "เชิ้ตขาว"}, {"sa2", "สูท"}, {"sa3", "เสื้อฮาวาย"}}, {{"se1", "คาร์ดิแกน"}, {"se2", "เสื้อกั๊กไหมพรม"}, {"se3", "ชุดนอนลายทาง"}}};
+static const WItem WA[5][3] = {{{"ab1", "ผ้ากันเปื้อน"}, {"ab2", "จุกนม"}, {"ab3", "กระดิ่ง"}}, {{"ac1", "โบว์ติดหัว"}, {"ac2", "ผ้าพันคอ"}, {"ac3", "เหรียญรางวัล"}},
+  {{"at1", "แว่นกันแดด"}, {"at2", "สร้อยทอง"}, {"at3", "ผ้าบันดานา"}}, {{"aa1", "หูกระต่าย"}, {"aa2", "เน็กไท"}, {"aa3", "หนวด"}}, {{"ae1", "แว่นตา"}, {"ae2", "ผ้าพันคอไหมพรม"}, {"ae3", "สร้อยมุก"}}};
+static const WItem WXH[5] = {{"hx4", "มงกุฎ"}, {"hx5", "หูกระต่าย"}, {"hx6", "ฮู้ดไดโนเสาร์"}, {"hx7", "หมวกซานต้า"}, {"hx8", "หมวกพ่อมด"}};
+static const WItem WXS[6] = {{"sx4", "ชุดซูเปอร์ฮีโร่"}, {"sx5", "ชุดไดโนเสาร์"}, {"sx6", "ชุดนักบินอวกาศ"}, {"sx7", "ชุดเจ้าหญิง"}, {"sx8", "ชุดนอนลายดาว"}, {"sx9", "เสื้อฟุตบอล"}};
+static const WItem WXA[6] = {{"ax4", "ปีกนางฟ้า"}, {"ax5", "แว่นหัวใจ"}, {"ax6", "ผ้าพันคอลายทาง"}, {"ax7", "สร้อยดอกไม้"}, {"ax8", "ไม้กายสิทธิ์"}, {"ax9", "ผ้าปิดตาโจรสลัด"}};
+static uint8_t wCat = 0;   // 0 หมวก (slot h=2), 1 เสื้อ (s=0), 2 ของตกแต่ง (a=1)
+static const uint8_t WSLOT[3] = {2, 0, 1};
+static int wearCount() { return 3 + (wCat == 0 ? 5 : 6); }
+static const WItem &wearItem(int k) {   // k: 0..count-1 within the current stage + category
+  int sg = P.stage > 4 ? 4 : P.stage;
+  if (k < 3) return wCat == 0 ? WH[sg][k] : wCat == 1 ? WS_[sg][k] : WA[sg][k];
+  return wCat == 0 ? WXH[k - 3] : wCat == 1 ? WXS[k - 3] : WXA[k - 3];
+}
+static int wearPrice(const char *id) { int k = id[strlen(id) - 1] - '0'; return 30 + k * 10; }
+static bool wearOwned(int k) { if (k == 0) return true; int wi = widIdx(wearItem(k).id); return wi >= 0 && ((wOwn | wBought) >> wi & 1); }
+static int wArm = -1; static uint32_t wArmAt = 0;
+#define WR_Y0 146
+#define WR_H 150
+static void drawWear() {
+  rect(4, 11, 360, 426, PANEL_BG);
+  if (wArm >= 0 && pt_ms() - wArmAt > 3000) wArm = -1;
+  int sg = P.stage > 4 ? 4 : P.stage, slot = WSLOT[wCat], si = spIdx(P.species);
+  char keep[6]; strlcpy(keep, P.wear[sg][slot], sizeof keep);
+  int n = wearCount() + 1;   // +1: "ไม่ใส่"
+  for (int c = 0; c < n; c++) {
+    int col = c & 1, row = c >> 1, x = 14 + col * 174, y = WR_Y0 + row * (WR_H + 10) - (int)listScroll;
+    if (y > 437 || y + WR_H < 140) continue;
+    const char *id = c ? wearItem(c - 1).id : ""; bool own = !c || wearOwned(c - 1), on = !strcmp(keep, id), arm = wArm == c;
+    rrect(x, y, 166, WR_H, 24, on ? PINK : 0xFFFF, on ? 60 : 28);
+    if (on) rrectLine(x, y, 166, WR_H, 24, 3, PINK); else if (arm) rrectLine(x, y, 166, WR_H, 24, 3, GOLD);
+    strlcpy(P.wear[sg][slot], id, sizeof P.wear[sg][slot]);
+    composePet(si, 0); drawComposite(x + 83, y + 104, 92, 100, false, 0, 0);
+    if (!own && !arm) rrect(x + 2, y + 2, 162, 106, 22, PANEL_BG, 110);
+    char b[64];
+    if (!c) strcpy(b, "ไม่ใส่"); else if (arm) snprintf(b, sizeof b, "ซื้อ %d? แตะอีกครั้ง", wearPrice(id)); else strlcpy(b, wearItem(c - 1).n, sizeof b);
+    char e[64]; strlcpy(e, b, sizeof e); while (textW(F20, e) > 160) { int L = strlen(e); do L--; while (L > 0 && ((uint8_t)e[L] & 0xC0) == 0x80); e[L] = 0; }
+    textC(F20, e, x + 83, y + 110, arm ? GOLD : own ? 0xFFFF : RGB(174, 183, 245));
+    if (!own && !arm) { snprintf(b, sizeof b, "%d", wearPrice(id)); int w = textW(F20, b) + 40; rrect(x + 83 - w / 2, y + 8, w, 30, 15, RGB(255, 209, 102), 60);
+      rrect(x + 83 - w / 2 + 8, y + 13, 20, 20, 10, RGB(255, 209, 102)); text(F20, b, x + 83 - w / 2 + 32, y + 9, RGB(255, 209, 102)); }
+  }
+  strlcpy(P.wear[sg][slot], keep, sizeof P.wear[sg][slot]);
+  // tabs
+  rect(4, 77, 360, 66, PANEL_BG);
+  static const char *TL[3] = {"หมวก", "เสื้อ", "ของตกแต่ง"};
+  for (int i = 0; i < 3; i++) { int x = 14 + i * 114; rrect(x, 86, 108, 50, 16, i == wCat ? PINK : 0xFFFF, i == wCat ? 255 : 30); textC(i == 2 ? F20 : F26, TL[i], x + 54, i == 2 ? 97 : 92, i == wCat ? RGB(42, 16, 32) : 0xFFFF); }
+  coinHeader("แต่งตัว");
+  int rows = (n + 1) / 2; float mx = rows * (WR_H + 10) - (437 - WR_Y0); scrollBar(mx > 0 ? mx : 0);
+}
+static float wearMax() { int rows = (wearCount() + 2) / 2; float mx = rows * (WR_H + 10) - (437 - WR_Y0); return mx > 0 ? mx : 0; }
+static void tapWear(int x, int y) {
+  if (P.dead) { toast("ยังไม่มีสัตว์ให้แต่งตัว"); return; }
+  if (y >= 80 && y < 140) { int t = (x - 14) / 114; if (t >= 0 && t < 3 && t != wCat) { wCat = t; listScroll = 0; wArm = -1; } return; }
+  if (y < WR_Y0) return;
+  int col = x >= 184 ? 1 : 0, r = y - WR_Y0 + (int)listScroll; if (r % (WR_H + 10) >= WR_H) return;
+  int c = (r / (WR_H + 10)) * 2 + col; if (c > wearCount()) return;
+  int sg = P.stage > 4 ? 4 : P.stage, slot = WSLOT[wCat];
+  const char *id = c ? wearItem(c - 1).id : "";
+  if (c && !wearOwned(c - 1)) {
+    int pr = wearPrice(id);
+    if (wArm != c || pt_ms() - wArmAt > 3000) { if (coinBal >= 0 && coinBal < pr) { char b[64]; snprintf(b, sizeof b, "เหรียญไม่พอ ขาดอีก %d", (int)(pr - coinBal)); toast(b); return; } wArm = c; wArmAt = pt_ms(); pt_beep(990, 30); return; }
+    wArm = -1; if (!spendCoins(pr)) return;
+    int wi = widIdx(id); if (wi >= 0) wBought |= (uint64_t)1 << wi;
+    char b[80]; snprintf(b, sizeof b, "ซื้อ%sแล้ว", wearItem(c - 1).n); toast(b); pt_beep(1175, 80);
+  }
+  strlcpy(P.wear[sg][slot], id, sizeof P.wear[sg][slot]); wearDirty = 1; dirtyFlag = true; pt_save(&P, sizeof(P));
+}
 #include "webapps.h"
 // ---------- frame
 static void ptFrame() {
@@ -1578,6 +1755,8 @@ static void ptFrame() {
   else if (scr == SC_SCENE) drawScenes();
   else if (scr == SC_INFO) drawInfo();
   else if (scr == SC_HATCH) drawHatch();
+  else if (scr == SC_SHOP) drawShop();
+  else if (scr == SC_WEAR) drawWear();
   drawToast();
   frameN++;
   if (dirtyFlag && frameN % 60 == 0) { pt_save(&P, sizeof(P)); dirtyFlag = false; }
@@ -1592,7 +1771,10 @@ static float curMax() {
   if (scr == SC_ITEMS) return itemsMax();
   if (scr == SC_CATS) return listMax(5, ROW_H);
   if (scr == SC_SCENE) return listMax(NSCENE, ROW_H);
-  if (scr == SC_MENU) return listMax(6, ROW_H);
+  if (scr == SC_MENU) return listMax(8, ROW_H);
+  if (scr == SC_INFO) return infoMax();
+  if (scr == SC_SHOP) return listMax(5, SH_H);
+  if (scr == SC_WEAR) return wearMax();
   if (scr == SC_TODO) { int ix[24]; return listMax(TODO_N + todoVisible(ix), ROW_H); }
   if (scr == SC_SCHED) return schedMax();
   if (scr == SC_FRIENDS) return listMax(NV.nfr, ROW_H);
@@ -1604,6 +1786,9 @@ static float curMax() {
 static void go(int s) { scr = s; listScroll = 0; careArm = -1; }
 static void ptTap(int x, int y) {
   if (scr == SC_HATCH) { tapHatch(x, y); return; }
+  if (scr == SC_INFO) { if (hitBack(x, y)) go(SC_MENU); else tapInfo(x, y); return; }
+  if (scr == SC_SHOP) { if (hitBack(x, y)) go(SC_MENU); else tapShop(x, y); return; }
+  if (scr == SC_WEAR) { if (hitBack(x, y)) go(SC_MENU); else tapWear(x, y); return; }
   if (CFG.tap) pt_beep(1400, 12);
   if (scr == SC_PET) {
     if (P.dead) {
@@ -1627,8 +1812,8 @@ static void ptTap(int x, int y) {
   if (scr == SC_MENU) {
     if (hitClose(x, y)) { go(SC_PET); return; }
     int r = rowAt(y);
-    if (r == 0) go(SC_CATS); else if (r == 1) go(SC_SCENE); else if (r == 2) go(SC_INFO); else if (r == 3) go(SC_HOME);
-    else if (r == 4) go(SC_GAMES); else if (r == 5) { pt_netCmd(NC_FRIENDS, 0); go(SC_FRIENDS); }
+    if (r == 0) { shopArm = -1; go(SC_SHOP); } else if (r == 1) go(SC_CATS); else if (r == 2) go(SC_SCENE); else if (r == 3) { wArm = -1; go(SC_WEAR); } else if (r == 4) go(SC_INFO);
+    else if (r == 5) go(SC_GAMES); else if (r == 6) { pt_netCmd(NC_FRIENDS, 0); go(SC_FRIENDS); } else if (r == 7) go(SC_HOME);
     return;
   }
   if (scr == SC_RING) { tapRing(x, y); return; }
@@ -1712,9 +1897,6 @@ static void ptTouch(bool down, int x, int y) {
   if (down && was) {
     if (curMax() > 0 && abs(y - downY) > 14 && (downY > LIST_Y0 || scr == SC_HOME)) dragging = true;
     if (dragging) { listScroll -= (y - lastY); if (listScroll < 0) listScroll = 0; if (listScroll > curMax()) listScroll = curMax(); }
-    if (!holdFired && scr == SC_INFO && downY > 330 && downY < 430 && pt_ms() - downAt > 2000) {
-      holdFired = true; openHatch("ถูกรีเซ็ต", true);
-    }
     lastY = y;
   }
   static int lastX = 0; if (down) lastX = x;

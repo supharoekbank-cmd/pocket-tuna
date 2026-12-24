@@ -68,7 +68,8 @@ static void PToCloud(JsonObject s) {
 }
 static int r10(float v) { return ((int)(v + 5) / 10) * 10; }
 static void petCloudTick() {
-  if (loginChanged) { loginChanged = false; cloudHave = false; P.cloudTs = 0; }
+  if (loginChanged) { loginChanged = false; cloudHave = false; P.cloudTs = 0; coinBal = -1; coinDirty = false; wOwn = wBought = 0; }
+  if (NV.acct != 1 && coinBal >= 0 && !cloudHave) coinBal = -1;
   if (adoptReq) { adoptReq = false; P.cloudTs = 0; }
   String *in = nullptr;
   if (nvMux) { xSemaphoreTake(nvMux, portMAX_DELAY); in = petIn; petIn = nullptr; xSemaphoreGive(nvMux); }
@@ -79,23 +80,33 @@ static void petCloudTick() {
       cloudHave = true; cloudHaveDbg = 1; cloudTsDbg = sv.isNull() ? 0 : (uint64_t)(sv["ts"] | 0.0);
       if (!sv.isNull() && strlen(sv["name"] | "")) {
         cloudPet.set(sv);
+        if (!coinDirty) coinBal = sv["coins"] | 0;
+        wOwn = 0; for (JsonPair kv : sv["inv"]["w"].as<JsonObject>()) { int wi = widIdx(kv.key().c_str()); if (wi >= 0 && (kv.value() | 0)) wOwn |= (uint64_t)1 << wi; }
         uint64_t ts = sv["ts"] | 0.0;
         if (ts > P.cloudTs + 1500) {
           bool first = P.cloudTs == 0;
           cloudToP(sv); P.cloudTs = ts; decay(); placePet(); pt_save(&P, sizeof(P));
           if (first) { char b[80]; snprintf(b, sizeof b, "โหลด %s จากบัญชีแล้ว", P.name); toast(b); }
         } else cloudDirty = true;
-      } else { cloudPet.to<JsonObject>(); cloudDirty = true; }
+      } else { cloudPet.to<JsonObject>(); cloudDirty = true; if (!coinDirty) coinBal = 0; }
     }
     delete in;
   }
   if (NV.acct == 1 && cloudHave) {
     if (millis() - lastPeriodic > 300000) { lastPeriodic = millis(); cloudDirty = true; }
-    if (cloudDirty && millis() - lastPush > 30000) {
+    if ((coinDirty || wBought || wearDirty) && millis() - lastPush > 5000) cloudDirty = true;
+    if (cloudDirty && millis() - lastPush > ((coinDirty || wBought || wearDirty) ? 5000UL : 30000UL)) {
       cloudDirty = false; lastPush = millis();
       decay();
       JsonObject s = cloudPet.as<JsonObject>(); if (s.isNull()) s = cloudPet.to<JsonObject>();
       PToCloud(s); P.cloudTs = (uint64_t)P.ts * 1000ULL;
+      if (coinDirty && coinBal >= 0) { s["coins"] = coinBal; coinDirty = false; }
+      if (wBought) { if (!s["inv"]["w"].is<JsonObject>()) s["inv"]["w"].to<JsonObject>(); for (int i = 0; i < NWID; i++) if (wBought >> i & 1) s["inv"]["w"][WID[i]] = 1; wOwn |= wBought; wBought = 0; }
+      { static const char *SK[5] = {"baby", "child", "teen", "adult", "elder"}; static const char *SL[3] = {"s", "a", "h"};
+        if (!s["wear"].is<JsonObject>()) s["wear"].to<JsonObject>();
+        for (int k = 0; k < 5; k++) { JsonObject w = s["wear"][SK[k]].is<JsonObject>() ? s["wear"][SK[k]].as<JsonObject>() : s["wear"][SK[k]].to<JsonObject>();
+          for (int l = 0; l < 3; l++) { if (P.wear[k][l][0]) w[SL[l]] = P.wear[k][l]; else w.remove(SL[l]); } }
+        wearDirty = 0; }
       JsonDocument sum;
       sum["n"] = P.name; sum["sp"] = P.species; sum["born"] = (uint64_t)P.born * 1000ULL; sum["st"] = P.stage;
       { int k = P.stage < 5 ? P.stage : 4; static const char *BGK[5] = {"rpg", "living", "bathp", "cozy", "cabin"};
