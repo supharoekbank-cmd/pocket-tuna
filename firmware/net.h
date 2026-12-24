@@ -39,6 +39,7 @@ static PendOp ops[16]; static int nOps = 0;
 static uint32_t lastSync = 0; static bool syncReq = true;
 static String *petIn = nullptr, *petOut = nullptr;   // pet save exchange with the UI thread
 static volatile bool loginChanged = false;
+static volatile bool adoptReq = false;   // the server keeps another pet as current (other_pet): take it
 
 void pt_netCmd(int cmd, const char *arg) {
   if (!netQ) return;
@@ -788,7 +789,12 @@ static void netTask(void *) {
     if (conn && aTok.length() && petOut) {
       xSemaphoreTake(nvMux, portMAX_DELAY); String *o = petOut; petOut = nullptr; xSemaphoreGive(nvMux);
       String body = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + "," + *o + "}", r;
-      rpc("tama_save", body, r); delete o;
+      int sc = rpc("tama_save", body, r); delete o;
+      // the server refuses to replace a living pet with a different one (another device hatched it): adopt the server's pet
+      if (sc == 200) { JsonDocument q; if (!deserializeJson(q, r) && !(q["ok"] | true) && !strcmp(q["err"] | "", "other_pet") && q["save"].is<JsonObject>()) {
+        String *in = new String("{\"ok\":true,\"save\":" + jsonOf(q["save"]) + "}");
+        adoptReq = true; xSemaphoreTake(nvMux, portMAX_DELAY); delete petIn; petIn = in; xSemaphoreGive(nvMux);
+      } }
     }
     static uint32_t lastStat = 0; if (millis() - lastStat > 3000) { lastStat = millis(); xSemaphoreTake(nvMux, portMAX_DELAY); diagStat(); NVs.ver++; xSemaphoreGive(nvMux); crumb("idle"); }
     vTaskDelay(pdMS_TO_TICKS(web ? 5 : ptScreenOn ? 50 : napping ? 500 : 200));

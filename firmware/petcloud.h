@@ -8,6 +8,21 @@ static const char *ITEM_IDS[34] = {"rice", "fish", "milk", "apple", "egg", "chic
 static const char *STN[13] = {"happy", "hungry", "sleep", "sick", "sad", "dirty", "tired", "angry", "sulk", "sorrow", "cry", "coax", "dead"};
 static JsonDocument cloudPet; static bool cloudHave = false, cloudDirty = false; static uint32_t lastPush = 0, lastPeriodic = 0;
 
+// a new pet starts (death or reset): like the web, keep coins/stars/items/book/daily, log the old pet in hist, default outfits
+static void cloudStartNew(const char *cause) {
+  if (!cloudHave) return;
+  JsonDocument nd; JsonObject o = cloudPet.as<JsonObject>();
+  for (const char *k : {"coins", "stars", "inv", "book", "daily"}) if (!o[k].isNull()) nd[k] = o[k];
+  static const char *SK[5] = {"baby", "child", "teen", "adult", "elder"};
+  JsonArray h = nd["hist"].to<JsonArray>();
+  JsonObject e = h.add<JsonObject>();
+  e["n"] = P.name; e["sp"] = P.species; e["born"] = (uint64_t)P.born * 1000ULL; e["died"] = (uint64_t)(P.dead ? P.deadTs : pt_now()) * 1000ULL; e["cause"] = cause; e["stage"] = P.stage < 5 ? P.stage : 4;
+  int k = 0; for (JsonVariant x : o["hist"].as<JsonArray>()) { if (++k > 30) break; h.add(x); }
+  JsonObject w = nd["wear"].to<JsonObject>();
+  for (int i = 0; i < 5; i++) w[SK[i]].to<JsonObject>();
+  w["baby"]["a"] = "ab1"; w["teen"]["h"] = "ht1"; w["adult"]["a"] = "aa1"; w["elder"]["a"] = "ae1";
+  cloudPet.set(nd);
+}
 static void cloudToP(JsonObject s) {
   strlcpy(P.name, s["name"] | P.name, sizeof P.name);
   strlcpy(P.species, s["species"] | "bear", sizeof P.species);
@@ -54,6 +69,7 @@ static void PToCloud(JsonObject s) {
 static int r10(float v) { return ((int)(v + 5) / 10) * 10; }
 static void petCloudTick() {
   if (loginChanged) { loginChanged = false; cloudHave = false; P.cloudTs = 0; }
+  if (adoptReq) { adoptReq = false; P.cloudTs = 0; }
   String *in = nullptr;
   if (nvMux) { xSemaphoreTake(nvMux, portMAX_DELAY); in = petIn; petIn = nullptr; xSemaphoreGive(nvMux); }
   if (in) {
@@ -87,7 +103,7 @@ static void petCloudTick() {
       sum["mood"] = STN[petState()];
       sum["dead"] = (bool)P.dead; sum["died"] = P.dead ? (uint64_t)P.deadTs * 1000ULL : 0;
       sum["food"] = r10(P.food); sum["fun"] = r10(P.fun); sum["energy"] = r10(P.energy); sum["clean"] = r10(P.clean);
-      String *o = new String("\"p_save\":"); serializeJson(cloudPet, *o); *o += ",\"p_summary\":"; serializeJson(sum, *o);
+      String *o = new String("\"p_save\":" + jsonOf(cloudPet) + ",\"p_summary\":" + jsonOf(sum));
       xSemaphoreTake(nvMux, portMAX_DELAY); delete petOut; petOut = o; xSemaphoreGive(nvMux);
     }
   }

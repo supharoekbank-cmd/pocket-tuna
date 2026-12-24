@@ -62,8 +62,11 @@ static void headSeg(); static bool segPair(int s, int &a, int &b);
 static void apClock() {   // header clock: #ap-clk, 13px bold #aeb7f5, right of title
   headSeg();
   uint32_t ls = localSec(); char b[8]; snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
-  int w = textW(WB24, b); wTextMid(WB24, b, WX(192) - w, 8.6f, 20.8f, C_MU);
-  int a, bb; if (!segPair(scr, a, bb)) battBadge(WX(192) - w - 12, WY(19), W21, C_MU);   // the switch pills use that space
+  // the old tuna shortcut (right) is gone: battery % sits there, the clock moves left of it
+  uint16_t hb = fb[WY(3) * SW + WX(193)];
+  rect(WX(194), WY(1), WX(240) - WX(194), WY(37) - WY(1), hb);
+  int bw = battBadge(WX(236), WY(20), W21, C_MU);
+  int w = textW(WB24, b); wTextMid(WB24, b, WX(236) - bw - (bw ? 10 : 0) - w, 8.6f, 20.8f, C_MU);
 }
 // merged apps: two-way switch in the header (งาน | นัด, ปลุก | จับเวลา)
 static bool segPair(int s, int &a, int &b) {
@@ -77,18 +80,19 @@ static void headSeg() {
   uint16_t ca = a == SC_TODO ? APPC[AP_TODO] : APPC[AP_ALARM], cb = a == SC_TODO ? APPC[AP_SCHED] : APPC[AP_TIMER];
   bool second = scr == b;
   // pills sit between the home button (ends 42) and the clock (starts 152)
-  rrect(WX(46), WY(5), WS(102), WS(30), WS(10), 0xFFFF, 20);
-  rrect(WX(second ? 92 : 46), WY(5), WS(second ? 56 : 46), WS(30), WS(10), second ? cb : ca);
-  wTextMidC(WB21, la, 69, 5, 30, second ? C_MU : C_DARK);
-  wTextMidC(WB21, lb, 120, 5, 30, second ? C_DARK : C_MU);
+  // pills sit between the home button (ends 42) and the clock + battery
+  rrect(WX(45), WY(5), WS(92), WS(30), WS(10), 0xFFFF, 20);
+  rrect(WX(second ? 84 : 45), WY(5), WS(second ? 53 : 39), WS(30), WS(10), second ? cb : ca);
+  wTextMidC(WB21, la, 64.5f, 5, 30, second ? C_MU : C_DARK);
+  wTextMidC(WB21, lb, 110.5f, 5, 30, second ? C_DARK : C_MU);
 }
 static bool tapSeg(int x, int y) {
-  int a, b; if (!segPair(scr, a, b) || y >= WY(40) || x < WX(44) || x >= WX(150)) return false;
-  int to = x < WX(92) ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
+  int a, b; if (!segPair(scr, a, b) || y >= WY(40) || x < WX(44) || x >= WX(140)) return false;
+  int to = x < WX(84) ? a : b; if (to != scr) { listScroll = 0; pt_beep(880, 25); go(to); }
   return true;
 }
 static bool hitHome(int x, int y) { return y < WY(40) && x < WX(44); }
-static bool hitTuna(int x, int y) { return y < WY(40) && x > WX(196); }
+static bool hitTuna(int x, int y) { (void)x; (void)y; return false; }   // the header shortcut was replaced by the battery %
 static void linkR(const char *t, float y, uint16_t c) { textR(W21, t, WX(224), WY(y + 25) - 16, c); }
 static bool inR(int x, int y, float rx, float ry, float rw, float rh) { return x >= WX(rx) && x < WX(rx + rw) && y >= WY(ry) && y < WY(ry + rh); }
 static void dkeyOff(int off, char *o) { dayStr(localDay() + off, o); }

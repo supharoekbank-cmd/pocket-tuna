@@ -240,6 +240,16 @@ static void newPet() {
   strncpy(P.name, NAMES[pt_rand(12)], sizeof(P.name) - 1);
   strcpy(P.species, "bear");
 }
+static void cloudStartNew(const char *cause);
+// a new pet after a death or a reset: chosen kind + name, stars carried over, default outfits (like the web)
+static void startNewPet(const char *cause, const char *sp, const char *name) {
+  int32_t stars = P.stars;
+  cloudStartNew(cause);
+  newPet(); P.stars = stars;
+  if (sp && sp[0]) strlcpy(P.species, sp, sizeof P.species);
+  if (name && name[0]) strlcpy(P.name, name, sizeof P.name);
+  strcpy(P.wear[0][1], "ab1"); strcpy(P.wear[2][2], "ht1"); strcpy(P.wear[3][1], "aa1"); strcpy(P.wear[4][1], "ae1");
+}
 static float ageDays() { return ((P.dead ? P.deadTs : pt_now()) - P.born) / 86400.0f; }
 static int stageIdx() { float d = ageDays(); for (int i = 0; i < 4; i++) if (d < STAGES[i].end) return i; return 4; }
 static void die(int cause, uint32_t ts) { P.dead = 1; P.deadCause = cause; P.deadTs = ts; P.sleeping = 0; }
@@ -382,7 +392,7 @@ static void tapItem(int cat, int i) {
 
 // ---------- UI v2: big touch targets for a 1.8" screen
 // screens
-enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS, SC_WIFI, SC_KB };
+enum { SC_PET, SC_MENU, SC_CATS, SC_ITEMS, SC_SCENE, SC_INFO, SC_HOME, SC_TODO, SC_WATER, SC_ALARM, SC_ALEDIT, SC_TIMER, SC_GAMES, SC_GAME, SC_RING, SC_SCHED, SC_SETTINGS, SC_PORTAL, SC_FRIENDS, SC_WALKIE, SC_WTCHAT, SC_CHAT, SC_APPS, SC_WIFI, SC_KB, SC_HATCH };
 static int scr = SC_HOME;
 static float listScroll = 0;
 static const uint16_t NAVY = 0x0866;   // rgb(10,12,34)
@@ -422,11 +432,12 @@ static void drawHUD() {
   rect(4, 11, 360, 78, 0, 70);   // soft dark band so text reads on any scene
   snprintf(b, sizeof b, "%02d:%02d", pt_hour(), pt_min());
   int tw = text(F26, b, 14, 12, 0xFFFF);
-  battBadge(14 + tw + 12 + 28 + 8 + textW(F20, "100%"), 12 + 20, F20, 0xFFFF);
-  textC(F26, P.name, 184, 12, 0xFFFF);
-  float ad = ageDays();
-  if (ad < 1) snprintf(b, sizeof b, "%s · %dชม.", STAGES[P.stage].n, (int)fmaxf(1, ad * 24)); else snprintf(b, sizeof b, "%s · %dวัน", STAGES[P.stage].n, (int)ad);
-  textR(F20, b, 354, 17, 0xFFFF);
+  int bw = battBadge(354, 12 + 20, F20, 0xFFFF);
+  snprintf(b, sizeof b, "%s · %s", P.name, STAGES[P.stage].n);
+  int L = 14 + tw + 10, R = 354 - bw - 10;
+  if (textW(F26, b) > R - L) strlcpy(b, P.name, sizeof b);
+  int nw = textW(F26, b), nx = 184 - nw / 2; if (nx < L) nx = L; if (nx + nw > R) nx = R - nw;
+  text(F26, b, nx, 12, 0xFFFF);
   const Icon *ic[4] = {&HUD_FOOD, &HUD_FUN, &HUD_EN, &HUD_CLEAN};
   uint16_t col[4] = {RGB(255, 159, 67), RGB(255, 107, 154), RGB(255, 212, 71), RGB(95, 211, 255)};
   float v[4] = {P.food, P.fun, P.energy, P.clean};
@@ -1464,10 +1475,63 @@ static void tapWtChat(int x, int y) {
 }
 
 static void go(int s);
+// ---- new pet: pick the kind of animal, then a name (same choices as the web)
+static uint8_t hSp = 0, hStep = 0; static char hName[40] = "", hCause[64] = ""; static uint32_t hNameSeq = 0; static bool hFromInfo = false;
+static void openHatch(const char *cause, bool fromInfo) {
+  strlcpy(hCause, cause, sizeof hCause); hFromInfo = fromInfo; hSp = spIdx(P.species); hStep = 0;
+  strlcpy(hName, NAMES[pt_rand(12)], sizeof hName); hNameSeq = NV.vNameSeq; go(SC_HATCH);
+}
+#define HB_Y 300   // name step: buttons row
+static void hatchPet(int cx, int bottom, int size) { memset(compM, 0, sizeof(compM)); rdraw(*RBASE[hSp][0]); drawComposite(cx, bottom, size, 100, false, 0, 0); }
+static void drawHatch() {
+  if (NV.vNameSeq != hNameSeq) { hNameSeq = NV.vNameSeq; if (NV.vName[0]) strlcpy(hName, NV.vName, sizeof hName); }
+  rect(4, 11, 360, 426, RGB(10, 12, 34));
+  rect(4, 11, 360, 66, NAVY, 255);
+  rrect(12, 18, 110, 52, 16, 0xFFFF, 30); text(F26, hStep ? "‹ กลับ" : "‹ ยกเลิก", 22, 22, 0xFFFF);
+  text(F32, hStep ? "ตั้งชื่อ" : "เลือกตัวใหม่", 134, 20, PINK);
+  if (hStep == 0) {
+    rrect(72, 88, 224, 214, 30, 0xFFFF, 16);
+    hatchPet(184, 292, 200);
+    rrect(10, 140, 56, 110, 18, 0xFFFF, 34); textC(F32, "<", 38, 172, 0xFFFF);
+    rrect(302, 140, 56, 110, 18, 0xFFFF, 34); textC(F32, ">", 330, 172, 0xFFFF);
+    textC(F32, SPTH[hSp], 184, 306, 0xFFFF);
+    for (int i = 0; i < 10; i++) rrect(184 - 5 * 16 + i * 16 + 4, 354, 8, 8, 4, i == hSp ? PINK : 0xFFFF, i == hSp ? 255 : 70);
+    char b[48]; snprintf(b, sizeof b, "เลือก%s", SPTH[hSp]);
+    rrect(24, 372, 320, 58, 20, PINK); textC(F26, b, 184, 381, RGB(42, 16, 32));
+  } else {
+    hatchPet(184, 188, 104);
+    rrect(24, 198, 320, 90, 22, 0xFFFF, 26);
+    textC(F20, "ชื่อ", 184, 204, RGB(174, 183, 245));
+    char nm[40]; strlcpy(nm, hName, sizeof nm);
+    while (textW(F32, nm) > 300) { int L = strlen(nm); do L--; while (L > 0 && ((uint8_t)nm[L] & 0xC0) == 0x80); nm[L] = 0; }
+    textC(F32, nm, 184, 234, 0xFFFF);
+    rrect(24, HB_Y, 152, 62, 20, 0xFFFF, 34); textC(F26, "สุ่มชื่อ", 100, HB_Y + 13, 0xFFFF);
+    bool canVoice = NV.acct == 1;
+    uint16_t vc = recHeld ? RGB(255, 93, 122) : NV.vBusy ? RGB(90, 90, 120) : RGB(124, 224, 195);
+    rrect(192, HB_Y, 152, 62, 20, canVoice ? vc : RGB(60, 64, 90));
+    textC(F20, !canVoice ? "พูดชื่อ (ต้องมีบัญชี)" : recHeld ? "พูดเลย…ปล่อย" : NV.vBusy ? "กำลังฟัง…" : "กดค้าง พูดชื่อ", 268, HB_Y + 18, canVoice ? RGB(20, 30, 40) : RGB(150, 156, 190));
+    rrect(24, 372, 320, 58, 20, PINK); textC(F26, "ฟักไข่เลย!", 184, 381, RGB(42, 16, 32));
+  }
+}
+static void tapHatch(int x, int y) {
+  if (y < 74 && x < 130) { if (hStep) hStep = 0; else go(hFromInfo ? SC_INFO : SC_PET); return; }
+  if (hStep == 0) {
+    if (y >= 130 && y < 262 && x < 72) { hSp = (hSp + 9) % 10; return; }
+    if ((y >= 130 && y < 262 && x > 296) || (y >= 88 && y < 302 && x >= 72 && x <= 296)) { hSp = (hSp + 1) % 10; return; }
+    if (y >= 366) hStep = 1;
+    return;
+  }
+  if (y >= HB_Y && y < HB_Y + 62 && x < 184) { int k; do k = pt_rand(12); while (!strcmp(NAMES[k], hName)); strlcpy(hName, NAMES[k], sizeof hName); return; }
+  if (y >= 366) {
+    startNewPet(hCause, SPN[hSp], hName); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P));
+    char b[96]; snprintf(b, sizeof b, "ฟักไข่แล้ว! สวัสดี %s", P.name); toast(b); pt_beep(1047, 80); pt_beep(1319, 120);
+    go(SC_PET);
+  }
+}
 #include "webapps.h"
 // ---------- frame
 static void ptFrame() {
-  audioKeep = ptScreenOn && (scr == SC_TODO || scr == SC_SCHED || scr == SC_WTCHAT);
+  audioKeep = ptScreenOn && (scr == SC_TODO || scr == SC_SCHED || scr == SC_WTCHAT || (scr == SC_HATCH && hStep == 1));
   const Scene &s = SCENES[P.scene];
   if (frameN % 30 == 0) decay();
   ptBackground();
@@ -1513,6 +1577,7 @@ static void ptFrame() {
   else if (scr == SC_ITEMS) drawItems();
   else if (scr == SC_SCENE) drawScenes();
   else if (scr == SC_INFO) drawInfo();
+  else if (scr == SC_HATCH) drawHatch();
   drawToast();
   frameN++;
   if (dirtyFlag && frameN % 60 == 0) { pt_save(&P, sizeof(P)); dirtyFlag = false; }
@@ -1538,9 +1603,14 @@ static float curMax() {
 }
 static void go(int s) { scr = s; listScroll = 0; careArm = -1; }
 static void ptTap(int x, int y) {
+  if (scr == SC_HATCH) { tapHatch(x, y); return; }
   if (CFG.tap) pt_beep(1400, 12);
   if (scr == SC_PET) {
-    if (P.dead) { if (y >= 356 && y <= 410) { newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("ฟักไข่แล้ว!"); } return; }
+    if (P.dead) {
+      static uint32_t askAt = 0;
+      if (y >= 356 && y <= 410) { if (askAt && pt_ms() - askAt < 3000) { askAt = 0; openHatch(DEATH[P.deadCause < 4 ? P.deadCause : 0], false); } else { askAt = pt_ms(); toast("แตะอีกครั้งเพื่อเริ่มตัวใหม่"); } }
+      return;
+    }
     if (x >= FAB_X - 8 && y >= FAB_Y - 8) { go(SC_MENU); return; }
     float lx = (x - 4) / 1.5f, ly = (y - 11) / 1.5f;
     if (fabsf(lx - petX) < 32 && ly > petY - 54 && ly < petY + 8) {
@@ -1617,6 +1687,15 @@ static void ptTouch(bool down, int x, int y) {
     if (!down && recHeld) { recHeld = false; pt_rec(false); was = false; if (pt_recMs() >= 700) pt_netCmd(NC_WT_SEND, wtWith); else toast("กดค้างแล้วพูดนะ"); return; }
     if (recHeld) return;
   }
+  if (scr == SC_HATCH && hStep == 1 && NV.acct == 1 && !NV.vBusy) {   // hold the button to say the new pet's name
+    if (down && !was && x >= 184 && y >= HB_Y && y < HB_Y + 62) { recHeld = true; pt_rec(true); pt_beep(1320, 25); was = true; return; }
+    if (!down && recHeld) {
+      recHeld = false; pt_rec(false); was = false;
+      if (pt_recMs() >= 500) { NV.vBusy = 1; pt_netCmd(NC_VOICE_ADD, "name"); pt_beep(990, 25); } else toast("กดค้างไว้ พูดชื่อ แล้วค่อยปล่อย");
+      return;
+    }
+    if (recHeld) return;
+  }
   if ((scr == SC_TODO || scr == SC_SCHED) && NV.acct == 1 && !NV.vBusy) {   // hold the mic bar to add by voice
     if (down && !was && inVoiceBar(x, y)) { recHeld = true; pt_rec(true); pt_beep(1320, 25); was = true; return; }
     if (!down && recHeld) {
@@ -1634,7 +1713,7 @@ static void ptTouch(bool down, int x, int y) {
     if (curMax() > 0 && abs(y - downY) > 14 && (downY > LIST_Y0 || scr == SC_HOME)) dragging = true;
     if (dragging) { listScroll -= (y - lastY); if (listScroll < 0) listScroll = 0; if (listScroll > curMax()) listScroll = curMax(); }
     if (!holdFired && scr == SC_INFO && downY > 330 && downY < 430 && pt_ms() - downAt > 2000) {
-      holdFired = true; newPet(); placePet(); dirtyFlag = true; pt_save(&P, sizeof(P)); toast("เริ่มเลี้ยงตัวใหม่แล้ว"); go(SC_PET);
+      holdFired = true; openHatch("ถูกรีเซ็ต", true);
     }
     lastY = y;
   }
