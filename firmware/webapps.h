@@ -58,11 +58,12 @@ static int curApp() {
     case SC_TIMER: return AP_TIMER; case SC_WALKIE: case SC_WTCHAT: return AP_WALKIE; case SC_CHAT: return AP_CHAT; }
   return AP_TUNA;
 }
-static void headSeg();
+static void headSeg(); static bool segPair(int s, int &a, int &b);
 static void apClock() {   // header clock: #ap-clk, 13px bold #aeb7f5, right of title
   headSeg();
   uint32_t ls = localSec(); char b[8]; snprintf(b, sizeof b, "%02d:%02d", (int)(ls / 3600 % 24), (int)(ls / 60 % 60));
   int w = textW(WB24, b); wTextMid(WB24, b, WX(192) - w, 8.6f, 20.8f, C_MU);
+  int a, bb; if (!segPair(scr, a, bb)) battBadge(WX(192) - w - 12, WY(19), W21, C_MU);   // the switch pills use that space
 }
 // merged apps: two-way switch in the header (งาน | นัด, ปลุก | จับเวลา)
 static bool segPair(int s, int &a, int &b) {
@@ -91,6 +92,19 @@ static bool hitTuna(int x, int y) { return y < WY(40) && x > WX(196); }
 static void linkR(const char *t, float y, uint16_t c) { textR(W21, t, WX(224), WY(y + 25) - 16, c); }
 static bool inR(int x, int y, float rx, float ry, float rw, float rh) { return x >= WX(rx) && x < WX(rx + rw) && y >= WY(ry) && y < WY(ry + rh); }
 static void dkeyOff(int off, char *o) { dayStr(localDay() + off, o); }
+// hold-to-talk mic bar at the bottom of งาน / นัด (the bar itself is in the baked shell)
+static bool inVoiceBar(int x, int y) { return inR(x, y, 8, 226, 224, 52); }
+static void voiceBar() {
+  if (!recHeld && !NV.vBusy) return;
+  bool ev = scr == SC_SCHED; char b[64];
+  int lv = recHeld ? pt_recLevel() : 0;
+  uint16_t c = recHeld ? RGB(255, 93, 122) : RGB(90, 96, 140);
+  if (recHeld) rrect(WX(8) - lv / 12, WY(228) - lv / 12, WS(224) + lv / 6, WS(48) + lv / 6, WS(14), c, 60);
+  rrect(WX(8), WY(228), WS(224), WS(48), WS(14), c);
+  if (recHeld) snprintf(b, sizeof b, "ฟังอยู่ %u วิ · ปล่อยเมื่อพูดจบ", (unsigned)(pt_recMs() / 1000));
+  else strcpy(b, ev ? "กำลังเพิ่มนัด…" : "กำลังเพิ่มงาน…");
+  wTextMidC(WB24, b, 120, 228, 48, 0xFFFF);
+}
 static int nowMin() { uint32_t ls = localSec(); return (ls / 60) % 1440; }
 
 // ======================= home =======================
@@ -114,6 +128,7 @@ static void drawWHome() {
   int w = textW(WD75, b), x = WX(120) - w / 2, y = WY(8) + (int)lroundf((75 - 1.511f * 75) / 2);
   text(WD75, b, x, y + 4, RGB(255, 159, 189), 85);   // text-shadow 0 3px 0 #ff9fbd55
   text(WD75, b, x, y, 0xFFFF);
+  battBadge(WX(236), WY(5), W21, C_MU);
   int yy, m, d; civil(localDay(), yy, m, d);
   snprintf(b, sizeof b, "%s %d %s", WD[weekday()], d, MON[m - 1]);
   wTextMidC(W24, b, 120, 62, 16, C_MU);
@@ -251,11 +266,11 @@ static void drawWTodo() {
     snprintf(b, sizeof b, "ลบงานที่เสร็จ (%d)", nDone); float w = textW(W22R, b) / 1.5f + 28, cy = y + 2;
     if (cy < listBottomCss) { rrect(WX(120 - w / 2), WY(cy), WS(w), WS(33.5f), WS(14), 0xFFFF, 26); wTextMidC(W22R, b, 120, cy, 33.5f, C_SOFT); }
   }
-  listClip(WS_TODO); apClock();
+  listClip(WS_TODO); apClock(); voiceBar();
 }
 static float todoContent() { int ix[24]; int r = todoOrder(ix), n = r >> 8, nd = n - (r & 255); return n * L_PITCH + (nd ? 38 : 0) + ((NV.ntodo && !(r & 255)) ? 62 : 0); }
 static void tapWTodo(int x, int y) {
-  if (y >= WY(221)) { if (inR(x, y, 8, 228, 224, 48)) toast("เพิ่มงานด้วยเสียงในมือถือนะ"); return; }
+  if (y >= WY(221)) { if (inVoiceBar(x, y) && NV.acct != 1) toast("เข้าบัญชีก่อน แล้วกดค้างที่ปุ่มไมค์แล้วพูดได้เลย"); return; }
   int ix[24], r = todoOrder(ix), nOpen = r & 255, n = r >> 8; float sc = listScroll / 1.5f, yy = L_TOP - sc;
   if (NV.ntodo && !nOpen) yy += 62;
   for (int k = 0; k < n; k++, yy += L_PITCH) if (y >= WY(yy) && y < WY(yy + ROW_HC)) {
@@ -294,14 +309,14 @@ static void drawWSched() {
   blitShell(WS_SCHED, 0, (int)lroundf(L0 * 1.5f)); blitShell(WS_SCHED, (int)lroundf(listBottomCss * 1.5f), 426);
   wTextMid(W27, lb, x0, 47, 48, C_TX);
   if (cw) { int cx = x0 + lw + WS(6); rrect(cx, WY(71 - 11), cw, WS(22), WS(7), APPC[AP_SCHED]); wTextMid(W21, "วันนี้", cx + WS(6), 47, 48, C_DARK); }
-  apClock();
+  apClock(); voiceBar();
 }
 static int schedCount() { char k[12]; dkeyOff(schedOff, k); SItem it[40]; return schedItems(k, it, 40); }
 static void tapWSched(int x, int y) {
   if (inR(x, y, 8, 47, 48, 48)) { if (schedOff > -7) schedOff--; listScroll = 0; return; }
   if (inR(x, y, 184, 47, 48, 48)) { if (schedOff < 14) schedOff++; listScroll = 0; return; }
   if (inR(x, y, 62, 47, 116, 48)) { schedOff = 0; listScroll = 0; return; }
-  if (y >= WY(221)) { if (inR(x, y, 8, 228, 224, 48)) toast("เพิ่มนัดด้วยเสียงในมือถือนะ"); return; }
+  if (y >= WY(221)) { if (inVoiceBar(x, y) && NV.acct != 1) toast("เข้าบัญชีก่อน แล้วกดค้างที่ปุ่มไมค์แล้วพูดได้เลย"); return; }
   if (x < WX(184)) return;
   char k[12]; dkeyOff(schedOff, k); SItem it[40]; int n = schedItems(k, it, 40);
   float sc = listScroll / 1.5f;
@@ -503,12 +518,14 @@ static void drawWWifi() {
     NetAP &a = NV.ap[i]; bool cur = NV.wifi == 2 && !strcmp(a.ssid, NV.ssid);
     rrect(WX(8), WY(y), WS(224), WS(ROW_HC), WS(12), cur ? RGB(143, 224, 168) : 0xFFFF, cur ? 40 : 20);
     ellip(W27, a.ssid, WS(146), b, sizeof b);
+    bool saved = false; for (int k = 0; k < NV.nknown; k++) if (!strcmp(NV.known[k], a.ssid)) saved = true;
     if (cur) { wText(W27, b, 16, y + 3, 18, 1.25f, C_TX); wText(W21, "ต่ออยู่ · จำรหัสแล้ว", 16, y + 27, 14, 1.25f, RGB(143, 224, 168)); }
+    else if (saved) { wText(W27, b, 16, y + 3, 18, 1.25f, C_TX); wText(W21, "จำรหัสไว้แล้ว · แตะเพื่อต่อ", 16, y + 27, 14, 1.25f, C_MU); }
     else wTextMid(W27, b, WX(16), y, ROW_HC, C_TX);
     if (a.lock) lockIcon(WX(172), WY(y + 25) - 10, C_MU);
     bars(WX(192), WY(y + 25) - 13, a.rssi, C_TX);
   }
-  if (!NV.nap && !NV.scanning) wTextMidC(W24, "ไม่พบ Wi-Fi · แตะค้นหาใหม่", 120, y + 10, 24, C_MU);
+  if (!NV.nap && !NV.scanning && !NV.portalMsg[0]) wTextMidC(W24, "ไม่พบ Wi-Fi · แตะค้นหาใหม่", 120, y + 10, 24, C_MU);
   listClip(WS_SETTINGS); apClock();
 }
 static void tapWWifi(int x, int y) {
@@ -519,6 +536,9 @@ static void tapWWifi(int x, int y) {
     if (NV.setupBusy) return;
     strlcpy(kbSsid, NV.ap[i].ssid, sizeof kbSsid);
     if (!NV.ap[i].lock) { char a[64]; snprintf(a, sizeof a, "%s\x1f", kbSsid); pt_netCmd(NC_WIFI_SET, a); NV.setupBusy = 1; return; }
+    for (int k = 0; k < NV.nknown; k++) if (!strcmp(NV.known[k], kbSsid)) {   // password remembered: connect with it (\x01 = use the saved one)
+      char a[64]; snprintf(a, sizeof a, "%s\x1f\x01", kbSsid); pt_netCmd(NC_WIFI_SET, a); NV.setupBusy = 1; strcpy(NV.portalMsg, "กำลังต่อ…"); return;
+    }
     openKb(KB_WIFI); return;
   }
 }

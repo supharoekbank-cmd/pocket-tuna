@@ -7,6 +7,7 @@
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <HTTPUpdate.h>
+#include <esp_wifi.h>
 #define OTA_BASE "https://supharoekbank-cmd.github.io/pocket-tuna/flash/"
 #include <ArduinoJson.h>
 #include "mbedtls/base64.h"
@@ -22,7 +23,7 @@ static void crumb(const char *s) { strlcpy(bcNet, s, sizeof bcNet); }
 static NetView NVs;                 // staging copy owned by the net task
 static SemaphoreHandle_t nvMux;
 static volatile uint32_t ntpLocal = 0;   // set when NTP gives a time (local seconds)
-struct NetCmd { int cmd; char arg[128]; };
+struct NetCmd { int cmd; char arg[200]; };
 static QueueHandle_t netQ;
 static Preferences np;
 static String wSsid, wPass, aUser, aTok;
@@ -33,7 +34,7 @@ static String scanOpts;
 static String pendSsid, pendPass, pendUser, pendPin; static bool pendSave = false;
 static uint32_t portalStopAt = 0;
 static JsonDocument appsDoc; static bool haveDoc = false;
-struct PendOp { int cmd; char arg[64]; };
+struct PendOp { int cmd; char arg[200]; };
 static PendOp ops[16]; static int nOps = 0;
 static uint32_t lastSync = 0; static bool syncReq = true;
 static String *petIn = nullptr, *petOut = nullptr;   // pet save exchange with the UI thread
@@ -52,6 +53,7 @@ static void netPull() {
   if (NVs.ver != NV.ver) memcpy(&NV, &NVs, sizeof(NV));
   xSemaphoreGive(nvMux);
 }
+static void knownRemember(const String &ss, const String &pw);
 static void setMsg(const char *m) { xSemaphoreTake(nvMux, portMAX_DELAY); strncpy(NVs.portalMsg, m, sizeof(NVs.portalMsg) - 1); NVs.ver++; xSemaphoreGive(nvMux); }
 
 static void localDate(char *o, int addDays = 0) {
@@ -87,6 +89,17 @@ static int rpc(const char *fn, const String &body, String &out) {
 }
 static void setSync(const char *m) { xSemaphoreTake(nvMux, portMAX_DELAY); strlcpy(NVs.dSync, m, sizeof NVs.dSync); NVs.ver++; xSemaphoreGive(nvMux); }
 static String jstr(const String &s) { JsonDocument d; d.set(s); String o; serializeJson(d, o); return o; }
+template <typename T> static String jsonOf(const T &v) { String o; serializeJson(v, o); return o; }   // serializeJson(v, str) replaces str, never appends
+// ids like the web's uid(): ms time in base 36 + 4 random base-36 chars
+// (Arduino's String(n, 36) is "" on ESP32: its ultoa only does bases 2..16)
+static String uid36() {
+  static const char D[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+  char t[16], b[24]; int k = 0, n = 0; uint64_t v = (uint64_t)time(nullptr) * 1000ULL + millis() % 1000;
+  do { t[k++] = D[v % 36]; v /= 36; } while (v && k < 15);
+  while (k) b[n++] = t[--k];
+  for (int i = 0; i < 4; i++) b[n++] = D[esp_random() % 36];
+  b[n] = 0; return String(b);
+}
 
 // ---- build the UI view from the apps JSON
 static void u8cpy(char *d, const char *s, size_t n) {   // strlcpy that never cuts a UTF-8 character in half
@@ -149,15 +162,34 @@ static void applyOne(const PendOp &op) {
     case NC_AL_TOG: for (JsonObject a : appsDoc["alarms"].as<JsonArray>()) if (!strcmp(a["id"] | "", op.arg)) a["on"] = !(a["on"] | false); break;
     case NC_AL_DEL: { JsonArray t = appsDoc["alarms"]; for (int i = t.size() - 1; i >= 0; i--) if (!strcmp(t[i]["id"] | "", op.arg)) t.remove(i); break; }
     case NC_EV_DEL: { JsonArray t = appsDoc["ev"]; for (int i = t.size() - 1; i >= 0; i--) if (!strcmp(t[i]["id"] | "", op.arg)) t.remove(i); break; }
+    case NC_TODO_ADD: case NC_EV_ADD: {   // "id\x1ftext\x1fdate\x1ftime" (todo: due date)
+      char f[4][128] = {}; int k = 0; const char *p = op.arg;
+      while (k < 4) { const char *q = strchr(p, 0x1f); size_t n = q ? (size_t)(q - p) : strlen(p); if (n > 127) n = 127; memcpy(f[k], p, n); f[k][n] = 0; k++; if (!q) break; p = q + 1; }
+      if (!f[1][0]) break;
+      const char *key = op.cmd == NC_TODO_ADD ? "todo" : "ev";
+      if (!appsDoc[key].is<JsonArray>()) appsDoc[key].to<JsonArray>();
+      if (f[0][0]) for (JsonObject x : appsDoc[key].as<JsonArray>()) if (!strcmp(x["id"] | "", f[0])) return;   // already there
+      JsonObject t = appsDoc[key].as<JsonArray>().add<JsonObject>();
+      t["id"] = f[0][0] ? String(f[0]) : uid36(); t["t"] = f[1];
+      if (op.cmd == NC_TODO_ADD) { t["due"] = f[2]; t["tm"] = f[3]; t["done"] = false; t["doneAt"] = 0; t["ts"] = (uint64_t)time(nullptr) * 1000ULL; }
+      else { t["d"] = f[2]; t["tm"] = f[3]; }
+      break; }
     case NC_AL_SAVE: {   // "id|HH:MM|mask"
       char id[24] = "", tm[6] = "07:00"; int mask = 127; const char *p = op.arg, *q = strchr(p, '|');
       if (q) { size_t n = q - p; if (n > 22) n = 22; memcpy(id, p, n); id[n] = 0; strlcpy(tm, q + 1, sizeof tm); const char *r = strchr(q + 1, '|'); if (r) mask = atoi(r + 1); }
       JsonObject a;
       if (id[0]) for (JsonObject x : appsDoc["alarms"].as<JsonArray>()) if (!strcmp(x["id"] | "", id)) a = x;
-      if (a.isNull()) { a = appsDoc["alarms"].as<JsonArray>().add<JsonObject>(); a["id"] = id[0] ? String(id) : String((uint32_t)time(nullptr), 36) + String((uint32_t)esp_random() % 1679616, 36); a["l"] = ""; }
+      if (a.isNull()) { a = appsDoc["alarms"].as<JsonArray>().add<JsonObject>(); a["id"] = id[0] ? String(id) : uid36(); a["l"] = ""; }
       a["tm"] = tm; a["on"] = true; JsonArray d = a["days"].to<JsonArray>(); for (int i = 0; i < 7; i++) if (mask >> i & 1) d.add(i);
       break; }
   }
+}
+static bool fixIds() {   // give an id to items saved without one (older board firmware made empty ids)
+  bool ch = false;
+  for (const char *key : {"todo", "ev", "alarms"}) for (JsonObject x : appsDoc[key].as<JsonArray>()) {
+    const char *id = x["id"] | ""; if (!id[0]) { x["id"] = uid36(); ch = true; }
+  }
+  return ch;
 }
 static bool applyOps() {
   if (!nOps) return false;
@@ -206,8 +238,9 @@ static bool doSync() {
       crumb("apps ok");
       if (r["apps"].is<JsonObject>()) appsDoc.set(r["apps"]); else appsDoc.to<JsonObject>();
       haveDoc = true; ok = true;
-      if (applyOps()) {
-        String sb = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + ",\"p_apps\":"; serializeJson(appsDoc, sb); sb += "}";
+      bool fixed = fixIds(); if (fixed) appsDoc["ts"] = (uint64_t)time(nullptr) * 1000ULL;
+      if (applyOps() || fixed) {
+        String sb = "{\"p_user\":" + jstr(aUser) + ",\"p_token\":" + jstr(aTok) + ",\"p_apps\":" + jsonOf(appsDoc) + "}";
         String o2; rpc("tama_apps_save", sb, o2);
       }
       crumb("buildView"); buildView(); crumb("load");
@@ -288,7 +321,7 @@ static void doPendingSave() {
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { dns->processNextRequest(); web->handleClient(); delay(50); }
   if (WiFi.status() != WL_CONNECTED) { setMsg("ต่อ Wi-Fi ไม่ได้ ตรวจรหัสอีกครั้ง"); xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = 3; NVs.ver++; xSemaphoreGive(nvMux); return; }
-  wSsid = pendSsid; wPass = pendPass; np.putString("ws", wSsid); np.putString("wp", wPass);
+  wSsid = pendSsid; wPass = pendPass; np.putString("ws", wSsid); np.putString("wp", wPass); knownRemember(wSsid, wPass);
   xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = 2; strlcpy(NVs.ssid, wSsid.c_str(), sizeof NVs.ssid); NVs.ver++; xSemaphoreGive(nvMux);
   configTzTime("ICT-7", "pool.ntp.org", "time.google.com");
   if (pendUser.length()) {
@@ -414,6 +447,61 @@ static void sendRec(const char *to) {
   loadThread(to);
 }
 
+
+// ---- add tasks / appointments (or a new pet's name) by voice: recording -> pet-voice (mode add) -> ops
+static const char *TH_MON[12] = {"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."};
+static char *recB64(uint32_t n) {   // recorded PCM -> base64 WAV (PSRAM, caller frees)
+  uint32_t dataBytes = n * 2; uint8_t *wav = (uint8_t *)ps_malloc(44 + dataBytes); if (!wav) return nullptr;
+  auto w32 = [&](int o, uint32_t v) { wav[o] = v; wav[o + 1] = v >> 8; wav[o + 2] = v >> 16; wav[o + 3] = v >> 24; };
+  memcpy(wav, "RIFF", 4); w32(4, 36 + dataBytes); memcpy(wav + 8, "WAVEfmt ", 8); w32(16, 16); wav[20] = 1; wav[21] = 0; wav[22] = 1; wav[23] = 0;
+  w32(24, 16000); w32(28, 32000); wav[32] = 2; wav[33] = 0; wav[34] = 16; wav[35] = 0; memcpy(wav + 36, "data", 4); w32(40, dataBytes);
+  memcpy(wav + 44, recBuf, dataBytes);
+  size_t blen = 0; mbedtls_base64_encode(nullptr, 0, &blen, wav, 44 + dataBytes);
+  char *b64 = (char *)ps_malloc(blen + 1); if (!b64) { free(wav); return nullptr; }
+  mbedtls_base64_encode((uint8_t *)b64, blen + 1, &blen, wav, 44 + dataBytes); b64[blen] = 0; free(wav);
+  return b64;
+}
+static void vBusySet(uint8_t v) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.vBusy = v; NVs.ver++; xSemaphoreGive(nvMux); }
+static void voiceAdd(const char *arg) {   // arg: "todo", "ev|YYYY-MM-DD" (day shown on the schedule) or "name"
+  bool ev = !strncmp(arg, "ev", 2), nm = !strcmp(arg, "name"); const char *day = ev && arg[2] == '|' ? arg + 3 : "";
+  uint32_t n = recLen; if (n < 16000 * 4 / 10) { vBusySet(0); return; }
+  vBusySet(1);
+  char *b64 = recB64(n); if (!b64) { vBusySet(0); toast("หน่วยความจำไม่พอ ลองใหม่"); return; }
+  String body; body.reserve(strlen(b64) + 300);
+  body = "{\"mode\":\"add\",\"kind\":\""; body += ev ? "ev" : nm ? "name" : "todo"; body += "\",\"day\":" + jstr(day) + ",\"user\":" + jstr(aUser) + ",\"token\":" + jstr(aTok) + ",\"audio\":{\"mime\":\"audio/wav\",\"b64\":\"";
+  body += b64; body += "\"}}"; free(b64);
+  String out; int code = rpc("/functions/v1/pet-voice", body, out); body = String();
+  vBusySet(0);
+  JsonDocument r;
+  if (code != 200 || deserializeJson(r, out)) { toast(code == 200 ? "ฟังไม่สำเร็จ ลองใหม่" : "เน็ตช้า ลองใหม่อีกครั้ง"); return; }
+  if (!(r["ok"] | false)) { toast(!strcmp(r["err"] | "", "auth") ? "เข้าบัญชีใหม่อีกครั้งนะ" : "ฟังไม่สำเร็จ ลองใหม่"); return; }
+  JsonArray items = r["items"].as<JsonArray>();
+  if ((items.isNull() || !items.size()) && r["item"].is<JsonObject>()) { items = r["items"].to<JsonArray>(); items.add(r["item"]); }
+  if (items.isNull() || !items.size()) { toast("ไม่ได้ยินเสียง ลองพูดใหม่นะ"); return; }
+  if (nm) {   // hand the name to the hatch screen
+    xSemaphoreTake(nvMux, portMAX_DELAY); u8cpy(NVs.vName, items[0]["t"] | "", sizeof NVs.vName); NVs.vNameSeq++; NVs.ver++; xSemaphoreGive(nvMux);
+    return;
+  }
+  char m[160] = ""; int cnt = 0;
+  for (JsonObject it : items) {
+    const char *t = it["t"] | "", *d = ev ? (it["d"] | "") : (it["due"] | ""), *tm = it["tm"] | "";
+    if (!t[0] || nOps >= 16) continue;
+    String a = uid36() + "\x1f" + t + "\x1f" + d + "\x1f" + tm;
+    ops[nOps].cmd = ev ? NC_EV_ADD : NC_TODO_ADD; strlcpy(ops[nOps].arg, a.c_str(), sizeof ops[nOps].arg); nOps++; syncReq = true;
+    if (haveDoc) applyOne(ops[nOps - 1]);
+    if (!cnt) {
+      char when[40] = "";
+      if (strlen(d) == 10) { char today[12], tmr[12]; localDate(today); localDate(tmr, 1);
+        if (!strcmp(d, today)) strcpy(when, "วันนี้"); else if (!strcmp(d, tmr)) strcpy(when, "พรุ่งนี้"); else { int mm = atoi(d + 5); snprintf(when, sizeof when, "%d %s", atoi(d + 8), mm >= 1 && mm <= 12 ? TH_MON[mm - 1] : ""); } }
+      snprintf(m, sizeof m, "%s %s%s%s%s%s", ev ? "เพิ่มนัด:" : "เพิ่มงาน:", t, when[0] ? " · " : "", when, tm[0] ? " " : "", tm);
+    }
+    cnt++;
+  }
+  if (haveDoc) buildView();
+  if (cnt > 1) snprintf(m, sizeof m, "%s %d %s", ev ? "เพิ่มนัด" : "เพิ่มงาน", cnt, ev ? "นัดแล้ว" : "อย่างแล้ว");
+  toast(cnt ? m : "ไม่ได้ยินเสียง ลองพูดใหม่นะ");
+}
+
 static char bootPrev[40]; static int bootReason = 0; static bool diagSent = false;
 static String ascii(const char *s, int max) {   // breadcrumbs may hold leftovers from a crash: keep printable ASCII only
   String o; for (int i = 0; s[i] && i < max; i++) { char c = s[i]; o += (c >= 32 && c < 127) ? c : '?'; } return o;
@@ -424,7 +512,7 @@ static void sendDiag() {
   d["heap"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL); d["hmin"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
   d["ps"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM); d["stk"] = uxTaskGetStackHighWaterMark(nullptr); d["rssi"] = WiFi.RSSI();
   d["tok"] = aTok.length() > 0; d["sync"] = ascii(NVs.dSync, 39); d["wifi"] = WiFi.SSID();
-  String b = "{\"p\":"; serializeJson(d, b); b += "}"; String o; rpc("tama_diag_log", b, o);
+  String b = "{\"p\":" + jsonOf(d) + "}"; String o; rpc("tama_diag_log", b, o);
 }
 // ---- update over Wi-Fi (firmware published next to the installer, flash/ota.json)
 static int verNum(const char *v) { int a = 0, b = 0, c = 0; sscanf(v, "%d.%d.%d", &a, &b, &c); return a * 10000 + b * 100 + c; }
@@ -443,7 +531,7 @@ static void otaCheck() {
   else otaSet(5, "เป็นเวอร์ชันล่าสุดแล้ว");
 }
 static void otaRun() {
-  if (!otaBin.length()) { otaCheck(); if (NVs.otaState != 2) return; }
+  otaCheck(); if (NVs.otaState != 2) return;   // always re-read ota.json: the file it named may be gone
   otaSet(3, "กำลังดาวน์โหลด…"); crumb("ota run");
   NetworkClientSecure cli; cli.setInsecure(); cli.setTimeout(20);
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -451,13 +539,98 @@ static void otaRun() {
   httpUpdate.onProgress([](int cur, int total) { static int lastPct = -1; int p = total > 0 ? (int)((int64_t)cur * 100 / total) : 0; if (p != lastPct) { lastPct = p; xSemaphoreTake(nvMux, portMAX_DELAY); NVs.otaPct = p; NVs.ver++; xSemaphoreGive(nvMux); } });
   t_httpUpdate_return r = httpUpdate.update(cli, String(OTA_BASE) + otaBin);
   if (r == HTTP_UPDATE_OK) { otaSet(3, "เสร็จแล้ว กำลังรีสตาร์ท…"); otaRebootAt = millis() + 2500; return; }
-  char m[64]; snprintf(m, sizeof m, "อัปเดตไม่สำเร็จ: %s", httpUpdate.getLastErrorString().c_str()); otaSet(4, m);
+  char m[64]; snprintf(m, sizeof m, "อัปเดตไม่สำเร็จ (%d) ลองใหม่อีกครั้ง", httpUpdate.getLastError()); otaSet(4, m); otaBin = "";
+}
+
+
+// ---- saved Wi-Fi networks (last 10, newest first), NVS "wl" = ssid \x1f pass \x1e ssid \x1f pass ...
+#define NKNOWN 10
+static String kSsid[NKNOWN], kPass[NKNOWN]; static int nKnown = 0;
+static void knownPublish() {
+  xSemaphoreTake(nvMux, portMAX_DELAY); NVs.nknown = nKnown; for (int i = 0; i < nKnown; i++) strlcpy(NVs.known[i], kSsid[i].c_str(), sizeof NVs.known[i]); NVs.ver++; xSemaphoreGive(nvMux);
+}
+static void knownStore() {
+  String o; for (int i = 0; i < nKnown; i++) { if (i) o += '\x1e'; o += kSsid[i]; o += '\x1f'; o += kPass[i]; }
+  np.putString("wl", o); knownPublish();
+}
+static void knownLoad() {
+  String s = np.getString("wl", ""); nKnown = 0;
+  // read any control-character separated list as ssid, pass, ssid, pass ... (also older layouts)
+  String tok[2 * NKNOWN]; int nt = 0, st = 0;
+  for (int i = 0; i <= (int)s.length() && nt < 2 * NKNOWN; i++) {
+    if (i == (int)s.length() || (uint8_t)s[i] < 0x20) {
+      if (i == (int)s.length() || (uint8_t)s[i] == 0x1e || (uint8_t)s[i] == 0x1f || (uint8_t)s[i] == '\n' || (uint8_t)s[i] == 0x1d) { tok[nt++] = s.substring(st, i); st = i + 1; }
+    }
+  }
+  for (int i = 0; i + 1 < nt + 1 && nKnown < NKNOWN; i += 2) { if (!tok[i].length()) continue; kSsid[nKnown] = tok[i]; kPass[nKnown] = i + 1 < nt ? tok[i + 1] : ""; nKnown++; }
+  if (wSsid.length()) {   // the current network is always known
+    int j = -1; for (int i = 0; i < nKnown; i++) if (kSsid[i] == wSsid) j = i;
+    if (j < 0 && nKnown < NKNOWN) { kSsid[nKnown] = wSsid; kPass[nKnown] = wPass; nKnown++; }
+  }
+  knownPublish();
+}
+static void knownRemember(const String &ss, const String &pw) {
+  int j = -1; for (int i = 0; i < nKnown; i++) if (kSsid[i] == ss) j = i;
+  if (j < 0) j = nKnown < NKNOWN ? nKnown++ : NKNOWN - 1;   // full: drop the oldest
+  for (int i = j; i > 0; i--) { kSsid[i] = kSsid[i - 1]; kPass[i] = kPass[i - 1]; }
+  kSsid[0] = ss; kPass[0] = pw; knownStore();
+}
+static void knownForget(const String &ss) {
+  int w = 0; for (int i = 0; i < nKnown; i++) if (kSsid[i] != ss) { kSsid[w] = kSsid[i]; kPass[w] = kPass[i]; w++; }
+  nKnown = w; knownStore();
+}
+static bool knownPass(const String &ss, String &pw) { for (int i = 0; i < nKnown; i++) if (kSsid[i] == ss) { pw = kPass[i]; return true; } return false; }
+// stop the driver's own reconnect loop: a scan is refused while it is connecting
+static void wifiIdle() {
+  WiFi.setAutoReconnect(false);
+  if (WiFi.status() != WL_CONNECTED) { esp_wifi_disconnect(); delay(150); }
+}
+static bool tryConnect(const String &ss, const String &pw, uint32_t ms) {
+  WiFi.disconnect(false); delay(100); WiFi.begin(ss.c_str(), pw.c_str());
+  uint32_t t0 = millis(); while (WiFi.status() != WL_CONNECTED && millis() - t0 < ms) delay(100);
+  return WiFi.status() == WL_CONNECTED;
+}
+// not connected: scan, then try the saved networks that are in range, strongest first
+static bool connectKnown() {
+  if (!nKnown) return false;
+  crumb("known scan"); wifiIdle();
+  int n = WiFi.scanNetworks(false, false, false, 300);
+  if (n <= 0) { WiFi.scanDelete(); if (wSsid.length()) WiFi.begin(wSsid.c_str(), wPass.c_str()); return false; }
+  struct C { int k; int rssi; } c[NKNOWN]; int nc = 0;
+  for (int i = 0; i < n; i++) for (int k = 0; k < nKnown; k++) if (WiFi.SSID(i) == kSsid[k]) {
+    int j = 0; while (j < nc && c[j].k != k) j++;
+    if (j == nc) { c[nc].k = k; c[nc].rssi = WiFi.RSSI(i); nc++; } else if (WiFi.RSSI(i) > c[j].rssi) c[j].rssi = WiFi.RSSI(i);
+  }
+  WiFi.scanDelete();
+  for (int a = 1; a < nc; a++) for (int b = a; b > 0 && c[b].rssi > c[b - 1].rssi; b--) { C t = c[b]; c[b] = c[b - 1]; c[b - 1] = t; }
+  for (int i = 0; i < nc && i < 3; i++) {
+    String ss = kSsid[c[i].k], pw = kPass[c[i].k];
+    if (tryConnect(ss, pw, 15000)) {
+      wSsid = ss; wPass = pw; np.putString("ws", wSsid); np.putString("wp", wPass); knownRemember(ss, pw);
+      xSemaphoreTake(nvMux, portMAX_DELAY); strlcpy(NVs.ssid, wSsid.c_str(), sizeof NVs.ssid); NVs.ver++; xSemaphoreGive(nvMux);
+      WiFi.setAutoReconnect(true); return true;
+    }
+  }
+  if (wSsid.length()) WiFi.begin(wSsid.c_str(), wPass.c_str());
+  return false;
 }
 
 // ---- set up on the board itself (no phone): scan, connect, log in
 static void doScan() {
   xSemaphoreTake(nvMux, portMAX_DELAY); NVs.scanning = 1; NVs.ver++; xSemaphoreGive(nvMux);
-  int n = WiFi.scanNetworks(false, false);
+  wifiIdle(); WiFi.scanDelete();
+  int n = -1, tries = 0;
+  while (tries < 5) {
+    tries++; n = WiFi.scanNetworks(false, false, false, 300);
+    if (n >= 0) break;
+    WiFi.scanDelete(); esp_wifi_disconnect(); delay(400 * tries);
+  }
+  if (n < 0) {
+    char m[64]; snprintf(m, sizeof m, "ค้นหาไม่สำเร็จ (%d/%d) แตะค้นหาใหม่", n, tries); setMsg(m);
+    xSemaphoreTake(nvMux, portMAX_DELAY); NVs.nap = 0; NVs.scanning = 0; NVs.ver++; xSemaphoreGive(nvMux);
+    if (wSsid.length() && WiFi.status() != WL_CONNECTED) WiFi.begin(wSsid.c_str(), wPass.c_str());
+    WiFi.setAutoReconnect(true); return;
+  }
   NetAP tmp[16]; int k = 0;
   for (int i = 0; i < n && k < 16; i++) {
     String s = WiFi.SSID(i); if (!s.length()) continue;
@@ -467,21 +640,24 @@ static void doScan() {
   }
   WiFi.scanDelete();
   for (int a = 1; a < k; a++) for (int c = a; c > 0 && tmp[c].rssi > tmp[c - 1].rssi; c--) { NetAP t = tmp[c]; tmp[c] = tmp[c - 1]; tmp[c - 1] = t; }
-  xSemaphoreTake(nvMux, portMAX_DELAY); memcpy(NVs.ap, tmp, sizeof tmp); NVs.nap = k; NVs.scanning = 0; NVs.ver++; xSemaphoreGive(nvMux);
+  xSemaphoreTake(nvMux, portMAX_DELAY); memcpy(NVs.ap, tmp, sizeof tmp); NVs.nap = k; NVs.scanning = 0; NVs.portalMsg[0] = 0; NVs.ver++; xSemaphoreGive(nvMux);
+  if (wSsid.length() && WiFi.status() != WL_CONNECTED) WiFi.begin(wSsid.c_str(), wPass.c_str());
+  WiFi.setAutoReconnect(true);
 }
 static void setBusy(bool b) { xSemaphoreTake(nvMux, portMAX_DELAY); NVs.setupBusy = b; NVs.ver++; xSemaphoreGive(nvMux); }
 static void doWifiSet(const char *arg) {   // "ssid\x1fpassword"
   const char *sep = strchr(arg, 0x1f); String ss = sep ? String(arg).substring(0, sep - arg) : String(arg), pw = sep ? String(sep + 1) : String("");
+  bool useSaved = pw == "\x01"; if (useSaved && !knownPass(ss, pw)) pw = "";
   setBusy(true); setMsg(("กำลังต่อ " + ss + "…").c_str());
-  WiFi.disconnect(false); delay(100); WiFi.begin(ss.c_str(), pw.c_str());
-  uint32_t t0 = millis(); while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) delay(100);
-  if (WiFi.status() != WL_CONNECTED) {
-    setMsg("ต่อไม่ได้ ตรวจรหัสอีกครั้ง"); setBusy(false);
+  wifiIdle();
+  if (!tryConnect(ss, pw, 20000)) {
+    if (useSaved) { knownForget(ss); setMsg("ต่อไม่ได้ · แตะอีกครั้งเพื่อใส่รหัสใหม่"); } else setMsg("ต่อไม่ได้ ตรวจรหัสอีกครั้ง");
+    setBusy(false); WiFi.setAutoReconnect(true);
     xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = 3; NVs.ver++; xSemaphoreGive(nvMux);
     if (wSsid.length()) { WiFi.disconnect(false); WiFi.begin(wSsid.c_str(), wPass.c_str()); }   // back to the old network
     return;
   }
-  wSsid = ss; wPass = pw; np.putString("ws", wSsid); np.putString("wp", wPass);
+  wSsid = ss; wPass = pw; np.putString("ws", wSsid); np.putString("wp", wPass); knownRemember(ss, pw); WiFi.setAutoReconnect(true);
   xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = 2; strlcpy(NVs.ssid, wSsid.c_str(), sizeof NVs.ssid); NVs.ver++; xSemaphoreGive(nvMux);
   configTzTime("ICT-7", "pool.ntp.org", "time.google.com");
   setMsg("ต่อ Wi-Fi สำเร็จ · จำรหัสไว้แล้ว"); setBusy(false); syncReq = true;
@@ -504,6 +680,7 @@ static void netTask(void *) {
   NVs.dReason = bootReason; strlcpy(NVs.dPrev, bootPrev, sizeof NVs.dPrev); NVs.dBootN = bcBoots;
   np.begin("net", false);
   wSsid = np.getString("ws", ""); wPass = np.getString("wp", ""); aUser = np.getString("au", ""); aTok = np.getString("at", "");
+  knownLoad();
   xSemaphoreTake(nvMux, portMAX_DELAY);
   strlcpy(NVs.ssid, wSsid.c_str(), sizeof NVs.ssid); strlcpy(NVs.user, aUser.c_str(), sizeof NVs.user);
   NVs.acct = aTok.length() ? 1 : 0; NVs.wifi = wSsid.length() ? 1 : 0; NVs.ver++;
@@ -529,6 +706,7 @@ static void netTask(void *) {
       else if (c.cmd == NC_WT_CONTACTS) { if (WiFi.status() == WL_CONNECTED && aTok.length()) loadContacts(); }
       else if (c.cmd == NC_WT_THREAD) { if (WiFi.status() == WL_CONNECTED && aTok.length()) loadThread(c.arg); }
       else if (c.cmd == NC_WT_PLAY) { if (WiFi.status() == WL_CONNECTED && aTok.length()) playMsg(atol(c.arg)); }
+      else if (c.cmd == NC_VOICE_ADD) { if (WiFi.status() == WL_CONNECTED && aTok.length()) voiceAdd(c.arg); else { vBusySet(0); toast("ยังไม่ได้ต่อเน็ต"); } }
       else if (c.cmd == NC_WT_SEND) { if (WiFi.status() == WL_CONNECTED && aTok.length()) sendRec(c.arg); else toast("ยังไม่ได้ต่อเน็ต"); }
       else if (NC_IS_OP(c.cmd) && nOps < 16) {
         ops[nOps].cmd = c.cmd; strlcpy(ops[nOps].arg, c.arg, sizeof ops[nOps].arg); nOps++; syncReq = true;
@@ -542,7 +720,10 @@ static void netTask(void *) {
       xSemaphoreTake(nvMux, portMAX_DELAY); NVs.wifi = conn ? 2 : (wSsid.length() ? 1 : 0); NVs.ver++; xSemaphoreGive(nvMux);
       if (conn) { configTzTime("ICT-7", "pool.ntp.org", "time.google.com"); syncReq = true; }
     }
-    if (!conn && wSsid.length() && !web && millis() - lastTry > 30000) { lastTry = millis(); WiFi.disconnect(false); WiFi.begin(wSsid.c_str(), wPass.c_str()); }
+    // not connected: every 30 s look for any saved network (every 2 min after several misses)
+    static int missN = 0;
+    if (conn) missN = 0;
+    if (!conn && nKnown && !web && millis() - lastTry > (missN < 6 ? 30000UL : 120000UL)) { lastTry = millis(); if (!connectKnown()) missN++; else missN = 0; }
     if (conn && !timeSet && time(nullptr) > 1700000000) { timeSet = true; ntpLocal = time(nullptr) + 7 * 3600; }
     if (conn && timeSet && millis() % 3600000 < 60) timeSet = false;   // re-read NTP about hourly
     if (conn && !diagSent && millis() > 8000) sendDiag();

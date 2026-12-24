@@ -401,11 +401,26 @@ static void iconHalf(const Icon &ic, int x, int y, uint8_t alpha = 255) {
     }
 }
 
+// battery: outline + level + "85%" (lightning when charging); right edge at xr, vertically centred on cy; returns its width
+static int battBadge(int xr, int cy, const Font &f, uint16_t fg) {
+  BattInfo b; pt_batt(b); if (!b.ok) return 0;
+  int pct = b.pct < 0 ? 0 : b.pct > 100 ? 100 : b.pct; char t[8]; snprintf(t, sizeof t, "%d%%", pct);
+  int tw = textW(f, t), bw = 28, bh = 15, gap = 5, w = bw + 3 + gap + tw;
+  int x = xr - w, y = cy - bh / 2;
+  uint16_t lc = b.chg || b.usb ? RGB(124, 224, 140) : pct <= 15 ? RGB(255, 99, 99) : pct <= 30 ? RGB(255, 209, 102) : fg;
+  rrectLine(x, y, bw, bh, 4, 2, fg, 220); rect(x + bw, y + 4, 3, bh - 8, fg, 220);
+  int fw = (bw - 6) * pct / 100; if (fw < 2 && pct > 0) fw = 2;
+  if (fw > 0) rrect(x + 3, y + 3, fw, bh - 6, 2, lc);
+  if (b.chg) { int cx = x + bw / 2; for (int k = 0; k < 5; k++) { rect(cx + 1 - k, y + 2 + k, 2, 1, RGB(20, 24, 40)); rect(cx - 2 + k, y + 7 + k, 2, 1, RGB(20, 24, 40)); } }
+  text(f, t, x + bw + 3 + gap, cy - (int)lroundf(f.size * 1.511f / 2), lc == fg ? fg : lc);
+  return w;
+}
 static void drawHUD() {
   char b[48];
   rect(4, 11, 360, 78, 0, 70);   // soft dark band so text reads on any scene
   snprintf(b, sizeof b, "%02d:%02d", pt_hour(), pt_min());
-  text(F26, b, 14, 12, 0xFFFF);
+  int tw = text(F26, b, 14, 12, 0xFFFF);
+  battBadge(14 + tw + 12 + 28 + 8 + textW(F20, "100%"), 12 + 20, F20, 0xFFFF);
   textC(F26, P.name, 184, 12, 0xFFFF);
   float ad = ageDays();
   if (ad < 1) snprintf(b, sizeof b, "%s · %dชม.", STAGES[P.stage].n, (int)fmaxf(1, ad * 24)); else snprintf(b, sizeof b, "%s · %dวัน", STAGES[P.stage].n, (int)ad);
@@ -788,17 +803,20 @@ struct NetView {
   int nth; WtMsg th[12];
   uint16_t wtUnread; uint32_t wtNewSeq; char wtNewName[33];
   uint8_t socBusy, wtSending; int32_t playId;
+  uint8_t vBusy; char vName[40]; uint32_t vNameSeq;   // add by voice running / a new pet's name heard by voice
+  int nknown; char known[10][33];   // saved Wi-Fi networks (newest first)
   // diagnostics (shown in Settings -> tap the Wi-Fi box)
   char dFn[20]; int16_t dCode; char dSync[40]; char dPrev[40]; uint8_t dReason; int8_t dRssi; char dIp[16];
   uint32_t dHeap, dHeapMin, dStackMin, dBootN; uint16_t dOk, dFail;
   uint32_t ver;      // bumped on every update
 };
-#define FW_VER "6.1.0"
+#define FW_VER "6.13.0"
 
 static NetView NV;
 enum { NC_PORTAL = 1, NC_PORTAL_STOP, NC_SYNC, NC_LOGOUT, NC_TODO, NC_WATER, NC_LIKE, NC_FRIENDS, NC_WT_CONTACTS, NC_WT_THREAD, NC_WT_PLAY, NC_WT_SEND,
-       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL, NC_SCAN, NC_WIFI_SET, NC_LOGIN, NC_OTA_CHECK, NC_OTA_RUN };
-#define NC_IS_OP(c) ((c) == NC_TODO || (c) == NC_WATER || ((c) >= NC_TODO_CLR && (c) <= NC_EV_DEL))
+       NC_TODO_CLR, NC_CUP, NC_GOAL, NC_AL_TOG, NC_AL_SAVE, NC_AL_DEL, NC_EV_DEL, NC_SCAN, NC_WIFI_SET, NC_LOGIN, NC_OTA_CHECK, NC_OTA_RUN,
+       NC_TODO_ADD, NC_EV_ADD, NC_VOICE_ADD, NC_WIFI_FORGET };
+#define NC_IS_OP(c) ((c) == NC_TODO || (c) == NC_WATER || ((c) >= NC_TODO_CLR && (c) <= NC_EV_DEL) || (c) == NC_TODO_ADD || (c) == NC_EV_ADD)
 void pt_netCmd(int cmd, const char *arg);
 
 static void todayStr(char *o) { int y, m, d; civil(localDay(), y, m, d); sprintf(o, "%04d-%02d-%02d", y, m, d); }
@@ -1595,6 +1613,18 @@ static void ptTouch(bool down, int x, int y) {
     if (!down && recHeld) { recHeld = false; pt_rec(false); was = false; if (pt_recMs() >= 700) pt_netCmd(NC_WT_SEND, wtWith); else toast("กดค้างแล้วพูดนะ"); return; }
     if (recHeld) return;
   }
+  if ((scr == SC_TODO || scr == SC_SCHED) && NV.acct == 1 && !NV.vBusy) {   // hold the mic bar to add by voice
+    if (down && !was && inVoiceBar(x, y)) { recHeld = true; pt_rec(true); pt_beep(1320, 25); was = true; return; }
+    if (!down && recHeld) {
+      recHeld = false; pt_rec(false); was = false;
+      if (pt_recMs() >= 500) {
+        char a[24]; if (scr == SC_SCHED) { char k[12]; dkeyOff(schedOff, k); snprintf(a, sizeof a, "ev|%s", k); } else strcpy(a, "todo");
+        NV.vBusy = 1; pt_netCmd(NC_VOICE_ADD, a); pt_beep(990, 25);
+      } else toast("กดค้างไว้ พูด แล้วค่อยปล่อย");
+      return;
+    }
+    if (recHeld) return;
+  }
   if (down && !was) { downX = x; downY = lastY = y; downAt = pt_ms(); dragging = false; holdFired = false; }
   if (down && was) {
     if (curMax() > 0 && abs(y - downY) > 14 && (downY > LIST_Y0 || scr == SC_HOME)) dragging = true;
@@ -1616,7 +1646,7 @@ static void ptTouch(bool down, int x, int y) {
 // how often the screen needs redrawing (ms): fast only while something moves
 static uint32_t ptFrameMs() {
   if (scr == SC_PET || scr == SC_GAME || scr == SC_RING || ringing || pt_ms() < toastUntil) return 33;
-  if (scr == SC_WTCHAT || scr == SC_TIMER || scr == SC_KB) return 50;
+  if (scr == SC_WTCHAT || scr == SC_TIMER || scr == SC_KB || recHeld || NV.vBusy) return 50;
   return 250;   // home, menus, lists: only the clock changes
 }
 static void ptInit() {
