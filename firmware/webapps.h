@@ -627,7 +627,6 @@ static const SRow SROWS[] = {
   {SR_HEAD, "เสียง"}, {SR_VOL, "เสียง"}, {SR_TAP, "เสียงตอนแตะ"},
   {SR_HEAD, "แสง"}, {SR_BRI, "ความสว่าง"}, {SR_OFF, "จอดับหลัง"}, {SR_LOCK, "ล็อกจอเลย"},
   {SR_HEAD, "แจ้งเตือน"}, {SR_NWT, "ข้อความวอ"}, {SR_NREM, "เตือนนัด"}, {SR_LEAD, "เตือนก่อน"}, {SR_CRING, "ดังตอนถึงเวลา"}, {SR_NTASK, "เตือนงาน"},
-  {SR_HEAD, "การสั่น"}, {SR_VIB, "การสั่น"},
   {SR_HEAD, "การเชื่อมต่อ"}, {SR_WIFI, "Wi-Fi"}, {SR_SYNC, "ซิงก์ข้อมูล"}, {SR_CAL, "ปฏิทิน"},
   {SR_HEAD, "แบตเตอรี่"}, {SR_BATT, "แบต"},
   {SR_HEAD, "บัญชี"}, {SR_ACCT, "บัญชี"},

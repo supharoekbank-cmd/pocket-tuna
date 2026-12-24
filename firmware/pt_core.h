@@ -311,11 +311,11 @@ static Floaty fl[24]; static int nfl = 0;
 static float toyX = 0, toyY = 0, toyVY = 0; static int toyT = 0; static uint8_t toyEmo = 0;
 static bool tabsOpen = false; static int tab = -1;   // 0 home 1 care 2 wear 3 scene 4 info 5 menu
 static int careCat = -1, careArm = -1; static float careScroll = 0;
-static char toastMsg[96]; static uint32_t toastUntil = 0;
+static char toastMsg[160]; static uint32_t toastUntil = 0;
 static bool panelOpen = false;   // scene / info overlay
 static uint16_t *thumbs[NSCENE];
 
-static void toast(const char *m) { strncpy(toastMsg, m, sizeof(toastMsg) - 1); toastUntil = pt_ms() + 2200; }
+static void toast(const char *m) { strncpy(toastMsg, m, sizeof(toastMsg) - 1); toastMsg[sizeof(toastMsg) - 1] = 0; toastUntil = pt_ms() + (strlen(m) > 60 ? 3200 : 2200); }
 static void addFloat(float x, float y, uint8_t kind, uint8_t emo = 0) { if (nfl < 24) fl[nfl++] = {x, y, -0.8f - pt_rand(6) / 10.0f, 50, kind, emo}; }
 static void hearts(int n) { for (int i = 0; i < n; i++) addFloat(petX - 14 + i * 12 + (int)pt_rand(6), petY - 50 - i * 4, 0); }
 
@@ -578,10 +578,19 @@ static void drawDead() {
 
 static void drawToast() {
   if (pt_ms() > toastUntil) return;
-  int w = textW(F26, toastMsg) + 32; if (w > 356) w = 356;
+  // up to two lines: break at the last space (or character) that fits 324 px
+  char l1[160], l2[160] = ""; strlcpy(l1, toastMsg, sizeof l1);
+  if (textW(F26, l1) > 324) {
+    int n = strlen(toastMsg), cut = 0, sp = 0;
+    for (int i = 1; i <= n; i++) { if (i < n && ((uint8_t)toastMsg[i] & 0xC0) == 0x80) continue; char t[160]; memcpy(t, toastMsg, i); t[i] = 0; if (textW(F26, t) > 324) break; cut = i; if (toastMsg[i] == ' ') sp = i; }
+    if (sp > cut / 2) cut = sp;
+    memcpy(l1, toastMsg, cut); l1[cut] = 0; strlcpy(l2, toastMsg + cut + (toastMsg[cut] == ' '), sizeof l2);
+    while (textW(F26, l2) > 324) { int L = strlen(l2); do L--; while (L > 0 && ((uint8_t)l2[L] & 0xC0) == 0x80); l2[L] = 0; }
+  }
+  int w1 = textW(F26, l1), w2 = l2[0] ? textW(F26, l2) : 0, w = (w1 > w2 ? w1 : w2) + 32, h = l2[0] ? 88 : 48;
   int x = 184 - w / 2;
-  rrect(x, 96, w, 48, 16, RGB(236, 232, 216), 245);
-  text(F26, toastMsg, x + 16, 100, RGB(35, 33, 28));
+  rrect(x, 96, w, h, 16, RGB(236, 232, 216), 245);
+  textC(F26, l1, 184, 100, RGB(35, 33, 28)); if (l2[0]) textC(F26, l2, 184, 140, RGB(35, 33, 28));
 }
 
 // ---- full-screen menus (v2.2: one big row per entry, items two per row)
@@ -1758,6 +1767,11 @@ static void ptFrame() {
   else if (scr == SC_SHOP) drawShop();
   else if (scr == SC_WEAR) drawWear();
   drawToast();
+  // fill the panel's margins (rounded corners show them) with the nearest drawn pixels; the renders' last row is a light border line
+  memcpy(fb + 436 * SW, fb + 435 * SW, SW * 2);
+  for (int y = 11; y < 437; y++) { uint16_t *r = fb + y * SW; uint16_t L = r[4], R = r[363]; r[0] = r[1] = r[2] = r[3] = L; r[364] = r[365] = r[366] = r[367] = R; }
+  for (int y = 0; y < 11; y++) memcpy(fb + y * SW, fb + 11 * SW, SW * 2);
+  for (int y = 437; y < SH; y++) memcpy(fb + y * SW, fb + 436 * SW, SW * 2);
   frameN++;
   if (dirtyFlag && frameN % 60 == 0) { pt_save(&P, sizeof(P)); dirtyFlag = false; }
 }
